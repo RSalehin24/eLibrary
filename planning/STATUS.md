@@ -10,6 +10,7 @@ Resume here. Do not re-derive earlier decisions; read [DECISIONS](DECISIONS.md) 
 
 ## Next action (owner)
 
+0. Autopilot is set up (D-104 to D-108, 2026-11-29): `.claude/autopilot/autopilot.py` with a systemd user timer every 15 min; each session does one step from this file and follows `.claude/autopilot/PROTOCOL.md`. UI work waits for a Figma design the owner approved; the Figma MCP is not connected yet (`claude mcp add --transport http figma https://mcp.figma.com/mcp`). Next autopilot step: continue catalog (intake and its validation, then the sweep and verify jobs).
 1. Source permission blocker lifted (D-99): the owner supplies their own account's session cookie; the owner accepted the residual risk. No external blocker remains.
 2. Tooling installs approved and done (D-58): Docker, Rust, Node/npm, Java. Docker works from the session (verified after reboot). epubcheck 5.4.0, TLC 1.7.4 and Alloy 6.2.0 are downloaded under `tools/` (git-ignored; D-68, D-69).
 3. Dependency batch approved (D-98); start P0/P1 work.

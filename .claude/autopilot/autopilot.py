@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""eLibrary autopilot: keeps Claude Code working on this project across usage
+limits and context resets (decisions D-105 to D-108, protocol in PROTOCOL.md).
+
+Subcommands
+  statusline        status-line command: records context and usage limits, prints a short line
+  hook              hook command for PostToolUse, Stop and StopFailure
+  tick              supervisor decision; run by the systemd user timer and by the Stop hook
+  step-done [--wip] [--note TEXT]
+                    called by Claude at the end of a step (autopilot session only)
+  pause [REASON] | resume | status | install | uninstall
+
+Only the standard library and tools already on this machine are used
+(python3, systemd, konsole, notify-send, git, claude).
+"""
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "elibrary-autopilot"
+UNIT = "elibrary-autopilot"
+CTX_LIMIT = 75  # D-106: start a new session at 75 % context
+WEEKLY_CAP = 99  # D-108: stop unattended work at 99 % of the weekly limit
+FIVE_HOUR_CAP = 100
+MAX_LAUNCHES_PER_HOUR = 4  # runaway guard
+TICK_MINUTES = 15
+CMD_TIMEOUT = 60
+
+NEW_PROMPT = (
+    "Autopilot step. Read .claude/autopilot/PROTOCOL.md and follow it: read planning/STATUS.md, "
+    "do exactly the next step, then finish with the handoff and step-done."
+)
+RESUME_PROMPT = (
+    "Autopilot: this session was interrupted (usage limit or restart). Continue the current step "
+    "from where you stopped, following .claude/autopilot/PROTOCOL.md."
+)
+
+
+# ---------- small helpers ----------
+
+def now() -> float:
+    return time.time()
+
+
+def read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, indent=1, sort_keys=True))
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def locked(name: str = ".lock"):
+    """".lock" guards the state files (short holds); ".tick.lock" serialises supervisor ticks."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / name, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def log(msg: str) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "log", "a") as fh:
+        fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+
+
+def notify(msg: str) -> None:
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-a", "eLibrary autopilot", "eLibrary autopilot", msg],
+                       timeout=10, check=False, capture_output=True)
+
+
+def run(cmd, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, timeout=CMD_TIMEOUT, check=False, capture_output=True, text=True, **kw)
+
+
+def claude_bin() -> str:
+    return shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+
+
+def session_path(sid: str) -> Path:
+    return STATE / "sessions" / f"{sid}.json"
+
+
+def update_session(sid: str, **fields) -> dict:
+    with locked():
+        s = read_json(session_path(sid), {})
+        s.update(fields)
+        write_json(session_path(sid), s)
+        return s
+
+
+def current() -> dict | None:
+    return read_json(STATE / "current.json", None)
+
+
+def set_current(value) -> None:
+    write_json(STATE / "current.json", value)
+
+
+def fmt_time(epoch) -> str:
+    return time.strftime("%a %H:%M", time.localtime(epoch)) if epoch else "?"
+
+
+# ---------- Claude session control (background sessions via the claude daemon) ----------
+
+def agents() -> list[dict]:
+    r = run([claude_bin(), "agents", "--json"])
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else []
+    except ValueError:
+        return []
+
+
+def find_agent(sid: str, listing: list[dict]) -> dict | None:
+    return next((a for a in listing if a.get("sessionId") == sid), None)
+
+
+def other_sessions_in_project(sid: str | None, listing: list[dict]) -> list[dict]:
+    root = str(PROJECT)
+    return [a for a in listing
+            if a.get("sessionId") != sid
+            and (a.get("cwd") == root or str(a.get("cwd", "")).startswith(root + "/"))
+            and a.get("state") not in ("done", "stopped", "exited")]
+
+
+def stop_session(cur: dict) -> None:
+    short = cur.get("short_id") or cur["session_id"][:8]
+    run([claude_bin(), "stop", short])
+    run([claude_bin(), "rm", short])
+    if cur.get("window_unit"):
+        run(["systemctl", "--user", "stop", cur["window_unit"]])
+    log(f"stopped session {short}")
+
+
+def open_window(short: str, n: int) -> str:
+    unit = f"{UNIT}-window-{n}"
+    run(["systemctl", "--user", "reset-failed", unit])
+    run(["systemd-run", "--user", f"--unit={unit}", "--collect", f"--working-directory={PROJECT}",
+         "konsole", "--separate", "--workdir", str(PROJECT), "-e", claude_bin(), "attach", short])
+    return unit
+
+
+def launch(resume_sid: str | None = None) -> None:
+    state = read_json(STATE / "counters.json", {"n": 0, "launches": []})
+    state["n"] += 1
+    n = state["n"]
+    if resume_sid:
+        cmd = [claude_bin(), "--bg", "--resume", resume_sid, "--permission-mode", "auto", RESUME_PROMPT]
+    else:
+        cmd = [claude_bin(), "--bg", "-n", f"eLibrary autopilot {n}", "--permission-mode", "auto", NEW_PROMPT]
+    r = run(cmd, cwd=PROJECT)
+    m = re.search(r"backgrounded\s*·\s*([0-9a-f]{8})", r.stdout + r.stderr)
+    if not m:
+        pause(f"could not start a Claude session: {(r.stdout + r.stderr).strip()[-300:]}")
+        return
+    short = m.group(1)
+    sid = resume_sid
+    for _ in range(10):
+        a = next((a for a in agents() if a.get("id") == short), None)
+        if a:
+            sid = a.get("sessionId", sid)
+            break
+        time.sleep(1)
+    if not sid:
+        sid = short
+    unit = open_window(short, n)
+    state["launches"] = [t for t in state["launches"] if now() - t < 3600] + [now()]
+    write_json(STATE / "counters.json", state)
+    set_current({"session_id": sid, "short_id": short, "window_unit": unit, "started_at": now(),
+                 "resumed": bool(resume_sid), "n": n})
+    if resume_sid:
+        s = read_json(session_path(sid), {})
+        s.pop("rate_limited_at", None)
+        s["last_event"] = "resumed"
+        write_json(session_path(sid), s)
+    log(f"{'resumed' if resume_sid else 'started'} session {short} (#{n}) window {unit}")
+    notify(f"{'Resumed' if resume_sid else 'Started'} session {short}. Open it: claude attach {short}")
+
+
+# ---------- limits ----------
+
+def limit_wait(t: float) -> float | None:
+    """Epoch until which no work may start, or None."""
+    lim = read_json(STATE / "limits.json", {})
+    waits = []
+    for key, cap in (("five_hour", FIVE_HOUR_CAP), ("seven_day", WEEKLY_CAP)):
+        w = lim.get(key) or {}
+        used, reset = w.get("used_percentage"), w.get("resets_at")
+        if used is not None and reset and used >= cap and reset > t:
+            waits.append(reset)
+    return max(waits) if waits else None
+
+
+def pause(reason: str) -> None:
+    write_json(STATE / "paused.json", {"reason": reason, "at": now()})
+    log(f"paused: {reason}")
+    notify(f"Paused: {reason}")
+
+
+# ---------- subcommands ----------
+
+def cmd_statusline(_args) -> None:
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        print("eLibrary")
+        return
+    t = now()
+    sid = data.get("session_id") or "unknown"
+    ctx = (data.get("context_window") or {}).get("used_percentage")
+    rl = data.get("rate_limits") or {}
+    try:
+        with locked():
+            if rl:
+                lim = read_json(STATE / "limits.json", {})
+                for key in ("five_hour", "seven_day"):
+                    if rl.get(key):
+                        lim[key] = rl[key]
+                lim["ts"] = t
+                write_json(STATE / "limits.json", lim)
+            s = read_json(session_path(sid), {})
+            s.update(ctx=ctx, ctx_ts=t)
+            write_json(session_path(sid), s)
+    except OSError:
+        pass
+    parts = []
+    if ctx is not None:
+        parts.append(f"ctx {ctx:.0f}%")
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        w = rl.get(key) or {}
+        if w.get("used_percentage") is not None:
+            parts.append(f"{label} {w['used_percentage']:.0f}% ↻{fmt_time(w.get('resets_at'))}")
+    cur = current()
+    if cur and cur.get("session_id") == sid:
+        parts.append("autopilot")
+    print(" │ ".join(parts) or "eLibrary")
+
+
+def handoff_msg(why: str) -> str:
+    return (f"Autopilot: {why}. Stop at the next safe point: record the exact resume point in "
+            "planning/STATUS.md, commit if the gates pass (no push), then run "
+            "`python3 -I .claude/autopilot/autopilot.py step-done --note \"...\"` "
+            "(add `--wip` if work stays uncommitted) and end your turn. The supervisor then "
+            "closes this session and starts a fresh one.")
+
+
+def cmd_hook(_args) -> None:
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    ev = data.get("hook_event_name")
+    sid = data.get("session_id") or "unknown"
+    t = now()
+    cur = current()
+    auto = bool(cur and cur.get("session_id") == sid)
+    s = update_session(sid, last_event=ev, last_event_ts=t)
+    ctx = s.get("ctx")
+
+    if ev == "StopFailure":
+        update_session(sid, rate_limited_at=t)
+        log(f"usage limit hit in session {sid[:8]}")
+        return
+
+    if ev == "PostToolUse":
+        msgs = []
+        if ctx is not None and ctx >= CTX_LIMIT:
+            level = int(ctx // 5 * 5)
+            if level > s.get("warned_level", 0):
+                update_session(sid, warned_level=level)
+                if auto:
+                    msgs.append(handoff_msg(f"context is at {ctx:.0f}% (limit {CTX_LIMIT}%)"))
+                else:
+                    msgs.append(f"Context is at {ctx:.0f}% (limit {CTX_LIMIT}%, D-106): finish the "
+                                "current step, write the handoff in planning/STATUS.md and tell the "
+                                "owner to start a new session.")
+        weekly = (read_json(STATE / "limits.json", {}).get("seven_day") or {}).get("used_percentage")
+        if auto and weekly is not None and weekly >= WEEKLY_CAP and not s.get("weekly_warned"):
+            update_session(sid, weekly_warned=True)
+            msgs.append(handoff_msg(f"the weekly usage limit is at {weekly:.0f}% (cap {WEEKLY_CAP}%)"))
+        if msgs:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                      "additionalContext": " ".join(msgs)}}))
+        return
+
+    if ev == "Stop" and auto:
+        if (STATE / "done" / f"{sid}.json").exists():
+            run(["systemctl", "--user", "start", "--no-block", f"{UNIT}.service"])
+            return
+        if not data.get("stop_hook_active") and ctx is not None and ctx >= CTX_LIMIT:
+            print(json.dumps({"decision": "block",
+                              "reason": handoff_msg(f"context is at {ctx:.0f}%; the step has no handoff yet")}))
+
+
+def cmd_step_done(args) -> None:
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    cur = current()
+    if not cur or cur.get("session_id") != sid:
+        print("Not the autopilot session; nothing recorded. In a manual session, tell the owner the step is done.")
+        return
+    dirty = run(["git", "status", "--porcelain"], cwd=PROJECT).stdout.strip()
+    if dirty and not args.wip:
+        print("Refused: the working tree has uncommitted changes. Commit the finished step first, "
+              "or pass --wip and describe the uncommitted work in planning/STATUS.md.")
+        sys.exit(1)
+    write_json(STATE / "done" / f"{sid}.json", {"at": now(), "wip": args.wip, "note": args.note,
+                                                "dirty": bool(dirty)})
+    log(f"step done in session {sid[:8]}{' (wip)' if args.wip else ''}: {args.note}")
+    print("Step recorded. End your turn now; the supervisor closes this session and starts the next one.")
+
+
+def cmd_tick(_args) -> None:
+    with locked(".tick.lock"):
+        tick()
+
+
+def tick() -> None:
+    t = now()
+    if (STATE / "paused.json").exists():
+        return
+    cur = current()
+    listing = agents()
+    wait = limit_wait(t)
+    if cur:
+        sid = cur["session_id"]
+        a = find_agent(sid, listing)
+        alive = bool(a) and a.get("state") not in ("stopped", "exited")
+        done = (STATE / "done" / f"{sid}.json").exists()
+        s = read_json(session_path(sid), {})
+        limited = s.get("last_event") == "StopFailure" and s.get("rate_limited_at")
+        if alive and not done:
+            # The built-in "continue automatically at usage limit" resumes resets under 24 h.
+            # Step in only when the limit has passed and the session is still idle since it.
+            if limited and wait is None and t - s["rate_limited_at"] > 600:
+                stop_session(cur)
+                launch(resume_sid=sid)
+            return
+        if done:
+            if alive:
+                time.sleep(5)  # let the final turn settle
+                stop_session(cur)
+            set_current(None)
+            cur = None
+        elif limited or cur.get("resume_requested"):
+            if wait:
+                log(f"waiting for the usage limit to reset at {fmt_time(wait)}")
+                return
+            if other_sessions_in_project(sid, listing):
+                return
+            launch(resume_sid=sid)
+            return
+        else:
+            pause(f"session {sid[:8]} closed without step-done (closed by hand or crashed). "
+                  "Run `autopilot.py resume` to continue it.")
+            return
+    if wait:
+        log(f"waiting for the usage limit to reset at {fmt_time(wait)}")
+        return
+    if other_sessions_in_project(None, listing):
+        return  # a manual session is open in this project; never run two at once
+    counters = read_json(STATE / "counters.json", {"launches": []})
+    if len([x for x in counters.get("launches", []) if t - x < 3600]) >= MAX_LAUNCHES_PER_HOUR:
+        pause(f"more than {MAX_LAUNCHES_PER_HOUR} sessions started within an hour; check the log")
+        return
+    launch()
+
+
+def cmd_pause(args) -> None:
+    with locked():
+        pause(args.reason or "paused by the owner")
+
+
+def cmd_resume(_args) -> None:
+    with locked(".tick.lock"):
+        (STATE / "paused.json").unlink(missing_ok=True)
+        cur = current()
+        if cur:
+            set_current(cur | {"resume_requested": True})
+        log("resumed by the owner")
+        tick()
+    print("Autopilot resumed. It waits while another Claude session is open in this project.")
+
+
+def cmd_status(_args) -> None:
+    print("paused:", read_json(STATE / "paused.json", None))
+    cur = current()
+    print("current:", cur)
+    if cur:
+        print("session:", read_json(session_path(cur["session_id"]), {}))
+        print("agent:", find_agent(cur["session_id"], agents()))
+    lim = read_json(STATE / "limits.json", {})
+    for key in ("five_hour", "seven_day"):
+        w = lim.get(key) or {}
+        print(f"{key}: {w.get('used_percentage')}% resets {fmt_time(w.get('resets_at'))}")
+    w = limit_wait(now())
+    print("waiting until:", fmt_time(w) if w else "no")
+    print("timer:", run(["systemctl", "--user", "is-active", f"{UNIT}.timer"]).stdout.strip())
+    with contextlib.suppress(OSError):
+        print("log:\n" + "".join((STATE / "log").read_text().splitlines(True)[-8:]))
+
+
+def unit_dir() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd/user"
+
+
+def cmd_install(_args) -> None:
+    d = unit_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{UNIT}.service").write_text(
+        "[Unit]\nDescription=eLibrary autopilot supervisor tick\n\n"
+        "[Service]\nType=oneshot\n"
+        f"ExecStart=/usr/bin/python3 -I {Path(__file__).resolve()} tick\n"
+        "TimeoutStartSec=180\n")
+    (d / f"{UNIT}.timer").write_text(
+        "[Unit]\nDescription=eLibrary autopilot supervisor timer\n\n"
+        f"[Timer]\nOnActiveSec=2min\nOnUnitActiveSec={TICK_MINUTES}min\nAccuracySec=1min\n\n"
+        "[Install]\nWantedBy=timers.target\n")
+    run(["systemctl", "--user", "daemon-reload"])
+    r = run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"])
+    print(r.stdout + r.stderr or f"installed and enabled {UNIT}.timer (every {TICK_MINUTES} min)")
+
+
+def cmd_uninstall(_args) -> None:
+    run(["systemctl", "--user", "disable", "--now", f"{UNIT}.timer"])
+    for name in (f"{UNIT}.service", f"{UNIT}.timer"):
+        (unit_dir() / name).unlink(missing_ok=True)
+    run(["systemctl", "--user", "daemon-reload"])
+    print("timer removed; state kept in", STATE)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name, fn in (("statusline", cmd_statusline), ("hook", cmd_hook), ("tick", cmd_tick),
+                     ("resume", cmd_resume), ("status", cmd_status), ("install", cmd_install),
+                     ("uninstall", cmd_uninstall)):
+        sub.add_parser(name).set_defaults(fn=fn)
+    sp = sub.add_parser("step-done")
+    sp.add_argument("--wip", action="store_true")
+    sp.add_argument("--note", default="")
+    sp.set_defaults(fn=cmd_step_done)
+    pp = sub.add_parser("pause")
+    pp.add_argument("reason", nargs="?")
+    pp.set_defaults(fn=cmd_pause)
+    args = p.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

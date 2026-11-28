@@ -30,12 +30,37 @@
     "BASH_DEFAULT_TIMEOUT_MS": "120000",
     "MAX_MCP_OUTPUT_TOKENS": "10000"
   },
+  "statusLine": {
+    "type": "command",
+    "command": "python3 -I \"${CLAUDE_PROJECT_DIR:-.}/.claude/autopilot/autopilot.py\" statusline"
+  },
   "hooks": {
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
         "hooks": [
           { "type": "command", "command": ".claude/hooks/check-plan.sh" }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
         ]
       }
     ]

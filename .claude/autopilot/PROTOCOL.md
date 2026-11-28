@@ -1,0 +1,25 @@
+# Autopilot protocol
+
+Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-108) follow this protocol on top of `CLAUDE.md`.
+
+## One step per session
+
+1. Read `planning/STATUS.md` only, then just the documents the next step needs.
+2. Do exactly one step: one coherent slice that ends with green gates and a commit, such as one route group with its tests, one migration with its constraint tests, or one plan stage.
+3. Decisions: ask with `AskUserQuestion` (CLAUDE.md rule) and wait for the answer. Never assume one. The window stays open for the owner (`claude attach <id>`).
+4. UI work (D-104): design it in Figma first and get the owner's approval through `AskUserQuestion` before you write any UI code. While a design waits for approval, continue with backend work.
+
+## End of a step (the handoff)
+
+1. Update `planning/STATUS.md` so a cold session can resume: what was done, the exact next action, anything left unverified. Update other affected plan docs and `DECISIONS.md` in the same change.
+2. Run the relevant gates (`cargo xtask check`, `python3 planning/tools/check_plan.py`) under the resource limits in CLAUDE.md.
+3. Commit on the current branch with a small imperative message (D-107). Never push, force-push or rewrite history.
+4. Run `python3 -I .claude/autopilot/autopilot.py step-done --note "<one line>"`, then end your turn without starting more work. The supervisor closes this session and starts a fresh one.
+
+## Early handoff
+
+When a hook reports that context has reached 75% (D-106) or the weekly limit has reached 99% (D-108), stop at the next safe point and do the handoff. If the step is unfinished and the gates do not pass, leave the work uncommitted, describe it precisely under "Next action" in `STATUS.md`, and run `step-done --wip`.
+
+## Usage limits
+
+The built-in "continue automatically at usage limit" resumes this session when a limit resets within 24 hours. For a longer wait, such as the weekly limit, the supervisor resumes the same session after the reset. Do not try to work around a limit.
