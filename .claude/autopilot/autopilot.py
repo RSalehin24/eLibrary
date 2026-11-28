@@ -139,6 +139,15 @@ def find_agent(sid: str, listing: list[dict]) -> dict | None:
     return next((a for a in listing if a.get("sessionId") == sid), None)
 
 
+def is_real_session(a: dict) -> bool:
+    """A running session with a conversation. Excludes stopped records (no pid, stale state) and the
+    spare processes Claude keeps warm for the next start (listed unnamed, with no transcript)."""
+    if not a.get("pid"):
+        return False
+    projects = Path.home() / ".claude" / "projects"
+    return any(projects.glob(f"*/{a.get('sessionId')}.jsonl"))
+
+
 def is_alive(a: dict | None) -> bool:
     return bool(a) and a.get("state") not in ("stopped", "exited")
 
@@ -276,7 +285,7 @@ def other_sessions_text(sid: str, t: float) -> str:
         cache = {"ts": t, "agents": agents()}
         with contextlib.suppress(OSError):
             write_json(STATE / "agents-cache.json", cache)
-    rest = [a for a in cache.get("agents", []) if a.get("sessionId") != sid and a.get("pid")]
+    rest = [a for a in cache.get("agents", []) if a.get("sessionId") != sid and is_real_session(a)]
     if not rest:
         return ""
     waiting = sum(1 for a in rest if a.get("state") == "blocked" or a.get("status") == "waiting")
