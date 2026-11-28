@@ -202,12 +202,12 @@ def limit_wait(t: float) -> float | None:
 
 
 def keep_awake(on: bool) -> None:
-    """D-110: block sleep and idle while the autopilot is active (never shutdown, so the UPS
+    """D-110: block sleep (not idle, so the display still turns off) while the autopilot is active (never shutdown, so the UPS
     poweroff still works). The inhibitor lives in its own user unit."""
     active = run(["systemctl", "--user", "is-active", AWAKE_UNIT]).stdout.strip() == "active"
     if on and not active:
         run(["systemctl", "--user", "start", AWAKE_UNIT])
-        log("keeping the PC awake (sleep and idle blocked)")
+        log("keeping the PC awake (sleep blocked; display may still turn off)")
     elif not on and active:
         run(["systemctl", "--user", "stop", AWAKE_UNIT])
         log("PC may sleep again")
@@ -505,7 +505,7 @@ def cmd_install(_args) -> None:
     (d / AWAKE_UNIT).write_text(
         "[Unit]\nDescription=eLibrary autopilot: keep the PC awake while active (D-110)\n\n"
         "[Service]\nType=simple\n"
-        "ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle --who=eLibrary-autopilot "
+        "ExecStart=/usr/bin/systemd-inhibit --what=sleep --who=eLibrary-autopilot "
         "--why=Claude-autopilot-is-active --mode=block /usr/bin/sleep infinity\n")
     (d / f"{UNIT}.timer").write_text(
         "[Unit]\nDescription=eLibrary autopilot supervisor timer\n\n"
