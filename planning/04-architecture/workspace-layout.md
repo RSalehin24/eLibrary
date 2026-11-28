@@ -29,6 +29,7 @@ elibrary/                       (this repository; legacy kept read-only in archi
 │   │   ├── domain-document     Block IR, SectionTree, CanonicalDocument, conservation checker
 │   │   ├── domain-classify     labels, evidence, lexicons, conflict resolution
 │   │   ├── domain-entities     name parsing, roles, alias matching, duplicate policy
+│   │   ├── domain-html         the shared allow-list sanitizer: `sanitize(Profile, &str) -> SafeHtml` on `ammonia` (D-119)
 │   │   ├── domain-builders     EPUB writer and audit, preview text (deterministic)
 │   │   └── domain-anchor       Anchor type, re-anchoring against a reading copy
 │   └── svc-*/                  one binary per service

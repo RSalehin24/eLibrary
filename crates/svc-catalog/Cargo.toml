@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 contracts-http = { path = "../contracts-http" }
+domain-html = { path = "../domain-html" }
 platform-config = { path = "../platform-config" }
 platform-http = { version = "0.1.0", path = "../platform-http" }
 platform-obs = { version = "0.1.0", path = "../platform-obs" }

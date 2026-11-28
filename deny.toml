@@ -36,3 +36,13 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+# why: D-120 (waivers.md 2026-11-29): ammonia (D-119) needs cssparser and its dtoa-short, both
+# MPL-2.0 (file-level copyleft, AGPL-compatible). Only these two crates; any other MPL crate fails.
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]

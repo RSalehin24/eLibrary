@@ -48,6 +48,7 @@ through this table.
 | Catalog | purge delay | TBD-P0 (provisional, D-91) | n/a (delay before permanent removal) |
 | Builders | EPUB size | 50 MiB | build fails typed |
 | Catalog | EPUB entries / declared expanded size at intake | 10,000 / 512 MiB (provisional, assistant proposal) | 422 `invalid_artifact` |
+| Catalog | preview file at intake (`domain-html` `MAX_PREVIEW_BYTES`) | 512 KiB (provisional, assistant proposal) | 422 `invalid_artifact` |
 | Catalog | cover file / side at intake | 5 MiB / 1 to 4,000 px (provisional, assistant proposal) | 422 `invalid_artifact` |
 | Gateway | open SSE streams (total / per user) | 20 / 3 (provisional, D-88) | 429 |
 | Gateway | per-upstream concurrency | 64 (provisional, D-88) | 503 |

@@ -56,7 +56,7 @@ Adding a variant breaks every site that must decide.
 ## T-7 Secrets and sanitized output
 
 `Secret<T>` has no `Debug`/`Display`/`Serialize`. `SafeHtml` is produced only by
-`sanitize(&str) -> SafeHtml` (ammonia profile pinned in config); templates accept `SafeHtml`.
+`sanitize(Profile, &str) -> SafeHtml` in `domain-html` (D-119; ammonia, each profile's allow-list pinned in code); templates accept `SafeHtml`.
 
 ## T-8 Errors are data
 

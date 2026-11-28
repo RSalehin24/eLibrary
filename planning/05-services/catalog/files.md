@@ -17,7 +17,7 @@ Catalog is the only service with the EPUB and cover files (REQ-CAT-020). Reader 
 |---|---|
 | `epub` | magic bytes and `mimetype` entry, ZIP structure, zip-bomb limits (entry count, expanded size), size cap 50 MiB, sha256 equals the declared value |
 | `cover` | by bytes: type from an allow-list (JPEG, PNG, WebP), dimensions and size caps, checksum; fetched from allow-listed hosts only (by ingestion); with no source image a generated cover shows title and author with correct Bengali shaping (REQ-CAT-028) |
-| `preview` | a `PreviewArtifact` (TOC, first N characters, N from `preview_chars`, 0 allowed), re-sanitized into `SafeHtml` on intake; marked `noindex` when served |
+| `preview` | a `PreviewArtifact` (TOC, first N characters, N from `preview_chars`, 0 allowed), re-sanitized into `SafeHtml` on intake with the `domain-html` preview profile (D-119: headings, paragraphs, lists, quotes, inline emphasis, ruby; no links, images, URLs, ids or classes; script, style, SVG and embedding elements removed with their content; 512 KiB cap); the declared sha256 is checked on the sent bytes and the stored blob is the sanitized output with its own hash (`preview.rs`); marked `noindex` when served |
 
 ## Serving
 

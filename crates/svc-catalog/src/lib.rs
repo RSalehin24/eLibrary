@@ -5,6 +5,7 @@ mod blobs;
 pub mod cover;
 pub mod epub;
 pub mod http;
+pub mod preview;
 mod reply;
 mod slug;
 mod store;
