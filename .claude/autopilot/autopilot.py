@@ -8,6 +8,9 @@ Subcommands
   tick              supervisor decision; run by the systemd user timer and by the Stop hook
   step-done [--wip] [--note TEXT]
                     called by Claude at the end of a step (autopilot session only)
+  handover [--wip] [--note TEXT]
+                    called by a manual session at 75% context (D-112): the supervisor closes
+                    it once idle and starts a fresh autopilot session from STATUS.md
   attach [--follow] show the current session in this terminal; --follow re-attaches to each
                     new session (the VS Code task "Autopilot: follow sessions" runs this, D-109)
   pause [REASON] | resume | status | install | uninstall
@@ -134,6 +137,10 @@ def agents() -> list[dict]:
 
 def find_agent(sid: str, listing: list[dict]) -> dict | None:
     return next((a for a in listing if a.get("sessionId") == sid), None)
+
+
+def is_alive(a: dict | None) -> bool:
+    return bool(a) and a.get("state") not in ("stopped", "exited")
 
 
 def other_sessions_in_project(sid: str | None, listing: list[dict]) -> list[dict]:
@@ -294,9 +301,12 @@ def cmd_hook(_args) -> None:
                 if auto:
                     msgs.append(handoff_msg(f"context is at {ctx:.0f}% (limit {CTX_LIMIT}%)"))
                 else:
-                    msgs.append(f"Context is at {ctx:.0f}% (limit {CTX_LIMIT}%, D-106): finish the "
-                                "current step, write the handoff in planning/STATUS.md and tell the "
-                                "owner to start a new session.")
+                    msgs.append(f"Context is at {ctx:.0f}% (limit {CTX_LIMIT}%, D-112). Stop at the "
+                                "next safe point: record the exact resume point in planning/STATUS.md, "
+                                "commit if the gates pass, then run `python3 -I .claude/autopilot/"
+                                "autopilot.py handover --note \"...\"` (add `--wip` if work stays "
+                                "uncommitted), tell the owner what was handed over, and end your turn. "
+                                "The supervisor closes this session and starts a fresh one.")
         weekly = (read_json(STATE / "limits.json", {}).get("seven_day") or {}).get("used_percentage")
         if auto and weekly is not None and weekly >= WEEKLY_CAP and not s.get("weekly_warned"):
             update_session(sid, weekly_warned=True)
@@ -304,6 +314,27 @@ def cmd_hook(_args) -> None:
         if msgs:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                       "additionalContext": " ".join(msgs)}}))
+        return
+
+    if ev == "SessionStart" and not auto and data.get("source") in ("startup", "resume"):
+        a = cur and find_agent(cur["session_id"], agents())
+        if a:
+            short = cur["short_id"]
+            msg = (f"Autopilot session {short} (\"{a.get('name')}\", {a.get('state')}) is already running "
+                   "in this project; two sessions editing the same files can conflict (D-115). To continue "
+                   f"in it: open the VS Code terminal \"Autopilot: follow sessions\" or run `claude attach {short}`. "
+                   "To work here instead: run `python3 -I .claude/autopilot/autopilot.py pause` (no new "
+                   f"autopilot sessions) and `claude stop {short}` (ends the running one; its "
+                   "uncommitted work stays in the tree).")
+            print(json.dumps({"systemMessage": msg, "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": "Before anything else, warn the owner in your first reply: " + msg}}))
+        return
+
+    if ev == "Stop" and not auto:
+        ho = read_json(STATE / "handover.json", None)
+        if ho and ho.get("sid") == sid:
+            run(["systemctl", "--user", "start", "--no-block", f"{UNIT}.service"])
         return
 
     if ev == "Stop" and auto:
@@ -315,25 +346,59 @@ def cmd_hook(_args) -> None:
                               "reason": handoff_msg(f"context is at {ctx:.0f}%; the step has no handoff yet")}))
 
 
+def tree_ready(wip: bool) -> str:
+    """Refusal text when the main checkout is not ready for a handoff, else ''."""
+    top = run(["git", "rev-parse", "--show-toplevel"]).stdout.strip()
+    if top and Path(top).resolve() != PROJECT:
+        return (f"Refused: run from a worktree ({top}). Fast-forward the current branch of {PROJECT} "
+                "to your branch (`git merge --ff-only <branch>`), then run this from the main checkout.")
+    if run(["git", "status", "--porcelain"], cwd=PROJECT).stdout.strip() and not wip:
+        return ("Refused: the working tree has uncommitted changes. Commit the finished work first, "
+                "or pass --wip and describe the uncommitted work in planning/STATUS.md.")
+    return ""
+
+
+def cmd_handover(args) -> None:
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not sid:
+        print("Refused: CLAUDE_CODE_SESSION_ID is not set; run this from a Claude session's Bash tool.")
+        sys.exit(1)
+    cur = current()
+    if cur and cur.get("session_id") == sid:
+        print("This is the autopilot session; use step-done.")
+        sys.exit(1)
+    if cur and is_alive(find_agent(cur["session_id"], agents())):
+        print(f"Autopilot session {cur['short_id']} is already running, so no new session is started. "
+              f"Tell the owner to continue there: VS Code task \"Autopilot: follow sessions\" or "
+              f"`claude attach {cur['short_id']}`.")
+        return
+    refusal = tree_ready(args.wip)
+    if refusal:
+        print(refusal)
+        sys.exit(1)
+    with locked():
+        (STATE / "paused.json").unlink(missing_ok=True)
+        if cur:  # the last autopilot session is gone; the handover replaces it
+            set_current(None)
+        write_json(STATE / "handover.json", {"sid": sid, "at": now(), "note": args.note, "wip": args.wip})
+    log(f"handover from manual session {str(sid)[:8]}: {args.note}")
+    print("Handover recorded. End your turn now: once this session is idle, the supervisor closes it "
+          "and starts a fresh autopilot session from planning/STATUS.md (shown in the VS Code task).")
+
+
 def cmd_step_done(args) -> None:
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     cur = current()
     if not cur or cur.get("session_id") != sid:
-        print("Not the autopilot session; nothing recorded. In a manual session, tell the owner the step is done.")
+        print("Not the autopilot session; nothing recorded. In a manual session use `handover`.")
         return
-    top = run(["git", "rev-parse", "--show-toplevel"]).stdout.strip()
-    if top and Path(top).resolve() != PROJECT:
-        print(f"Refused: run from a worktree ({top}). The next session reads the main checkout, so "
-              f"commit there, fast-forward the current branch of {PROJECT} to your branch "
-              "(`git merge --ff-only <branch>`), then run step-done from the main checkout.")
+    refusal = tree_ready(args.wip)
+    if refusal:
+        print(refusal)
         sys.exit(1)
-    dirty = run(["git", "status", "--porcelain"], cwd=PROJECT).stdout.strip()
-    if dirty and not args.wip:
-        print("Refused: the working tree has uncommitted changes. Commit the finished step first, "
-              "or pass --wip and describe the uncommitted work in planning/STATUS.md.")
-        sys.exit(1)
+    dirty = bool(run(["git", "status", "--porcelain"], cwd=PROJECT).stdout.strip())
     write_json(STATE / "done" / f"{sid}.json", {"at": now(), "wip": args.wip, "note": args.note,
-                                                "dirty": bool(dirty)})
+                                                "dirty": dirty})
     log(f"step done in session {sid[:8]}{' (wip)' if args.wip else ''}: {args.note}")
     print("Step recorded. End your turn now; the supervisor closes this session and starts the next one.")
 
@@ -355,7 +420,7 @@ def tick() -> None:
     if cur:
         sid = cur["session_id"]
         a = find_agent(sid, listing)
-        alive = bool(a) and a.get("state") not in ("stopped", "exited")
+        alive = is_alive(a)
         done = (STATE / "done" / f"{sid}.json").exists()
         s = read_json(session_path(sid), {})
         limited = s.get("last_event") == "StopFailure" and s.get("rate_limited_at")
@@ -387,6 +452,15 @@ def tick() -> None:
     if wait:
         log(f"waiting for the usage limit to reset at {fmt_time(wait)}")
         return
+    ho = read_json(STATE / "handover.json", None)
+    if ho and t - ho.get("at", 0) > 6 * 3600:
+        (STATE / "handover.json").unlink(missing_ok=True)
+        ho = None
+    if ho:
+        a = find_agent(ho["sid"], listing)
+        if a and a.get("state") == "working":
+            return  # the handing-over session is still finishing its turn
+        listing = [x for x in listing if x.get("sessionId") != ho["sid"]]
     if other_sessions_in_project(None, listing):
         return  # a manual session is open in this project; never run two at once
     counters = read_json(STATE / "counters.json", {"launches": []})
@@ -394,6 +468,11 @@ def tick() -> None:
         pause(f"more than {MAX_LAUNCHES_PER_HOUR} sessions started within an hour; check the log")
         return
     launch()
+    if ho and current():
+        run([claude_bin(), "stop", ho["sid"][:8]])
+        run([claude_bin(), "rm", ho["sid"][:8]])
+        (STATE / "handover.json").unlink(missing_ok=True)
+        log(f"closed manual session {ho['sid'][:8]} after its handover")
 
 
 def cmd_pause(args) -> None:
@@ -537,6 +616,10 @@ def main() -> None:
     sp.add_argument("--wip", action="store_true")
     sp.add_argument("--note", default="")
     sp.set_defaults(fn=cmd_step_done)
+    hp = sub.add_parser("handover")
+    hp.add_argument("--wip", action="store_true")
+    hp.add_argument("--note", default="")
+    hp.set_defaults(fn=cmd_handover)
     ap = sub.add_parser("attach")
     ap.add_argument("--follow", action="store_true")
     ap.set_defaults(fn=cmd_attach)

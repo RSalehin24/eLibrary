@@ -1,6 +1,6 @@
 # Autopilot protocol
 
-Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-109) follow this protocol on top of `CLAUDE.md`.
+Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-115) follow this protocol on top of `CLAUDE.md`.
 
 ## One step per session
 
@@ -13,7 +13,7 @@ Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-109) fo
 ## End of a step (the handoff)
 
 1. Update `planning/STATUS.md` so a cold session can resume: what was done, the exact next action, anything left unverified. Update other affected plan docs and `DECISIONS.md` in the same change.
-2. Run the relevant gates (`cargo xtask check`, `python3 planning/tools/check_plan.py`) under the resource limits in CLAUDE.md.
+2. Run the relevant gates (`cargo xtask check`, `python3 planning/tools/check_plan.py`) in a background subagent on a snapshot copy, and keep working meanwhile (D-114), under the resource limits in CLAUDE.md. Decision questions carry full context (D-111).
 3. Commit on the current branch with a small imperative message (D-107). Never push, force-push or rewrite history.
 4. Run `python3 -I .claude/autopilot/autopilot.py step-done --note "<one line>"`, then end your turn without starting more work. The supervisor closes this session and starts a fresh one.
 

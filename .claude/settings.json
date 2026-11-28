@@ -49,6 +49,13 @@
         ]
       }
     ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
