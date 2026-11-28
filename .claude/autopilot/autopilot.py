@@ -263,7 +263,24 @@ def cmd_statusline(_args) -> None:
     cur = current()
     if cur and cur.get("session_id") == sid:
         parts.append("autopilot")
-    print(" │ ".join(parts) or "eLibrary")
+    parts.append(other_sessions_text(sid, t))
+    print(" │ ".join(p for p in parts if p) or "eLibrary")
+
+
+def other_sessions_text(sid: str, t: float) -> str:
+    """D-116: '+2 sessions (1 needs input)' for the other Claude sessions on this PC (all projects).
+    The listing is cached for 10 s so the status line stays cheap."""
+    cache = read_json(STATE / "agents-cache.json", {})
+    if t - cache.get("ts", 0) > 10:
+        cache = {"ts": t, "agents": agents()}
+        with contextlib.suppress(OSError):
+            write_json(STATE / "agents-cache.json", cache)
+    rest = [a for a in cache.get("agents", []) if a.get("sessionId") != sid]
+    if not rest:
+        return ""
+    waiting = sum(1 for a in rest if a.get("state") == "blocked" or a.get("status") == "waiting")
+    text = f"+{len(rest)} session{'s' if len(rest) != 1 else ''}"
+    return text + (f" ({waiting} need{'s' if waiting == 1 else ''} input)" if waiting else "")
 
 
 def handoff_msg(why: str) -> str:
