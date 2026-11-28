@@ -1,6 +1,6 @@
 # Autopilot protocol
 
-Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-117) follow this protocol on top of `CLAUDE.md`.
+Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-118) follow this protocol on top of `CLAUDE.md`.
 
 ## One step per session
 

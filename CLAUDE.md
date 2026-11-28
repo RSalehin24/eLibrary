@@ -42,13 +42,13 @@ Precedence: the user's explicit instruction, then the nearest `AGENTS.md`/this f
 - End each stage with a short summary in the folder README and `planning/STATUS.md`.
 - Report what was changed vs only inspected, and what could not be verified.
 
-## Autopilot (D-104 to D-117)
+## Autopilot (D-104 to D-118)
 - Sessions started by the supervisor follow `.claude/autopilot/PROTOCOL.md`: one step per session, handoff in `STATUS.md`, commit, then `autopilot.py step-done`.
 - At 75% context (hook message), or at the end of a step, do the handoff; a fresh session continues the work. A manual session hands over with `autopilot.py handover` (D-112): the supervisor closes it once idle and starts a fresh autopilot session, so work goes on while the owner is away.
-- One session per project at a time (D-117): a newer session is blocked while another runs in the project, and plain `claude` opens the running one. Subagents are fine. To switch, end the other session (`/exit`, or `claude stop <id>`; stopping the autopilot session pauses autopilot).
+- One session per project at a time (D-117): a newer session is blocked while another runs in the project, and plain `claude` opens the running one. Subagents are fine. To switch, end the other session: `/exit` in it (also for background sessions opened with plain `claude` or the status-bar list, D-118) or `claude stop <id>`; stopping the autopilot session pauses autopilot.
 - Other running sessions show in the status line (`+2 sessions (1 needs input)`) and in the VS Code status-bar item "Claude: +N sessions"; clicking it opens a session in a VS Code terminal (D-116).
 - UI: design in Figma and get the owner's approval before writing UI code.
-- Owner commands: `python3 -I .claude/autopilot/autopilot.py status|pause|resume|install|uninstall`. While unpaused, the PC is kept awake (sleep blocked, shutdown not, D-110).
+- Owner commands: `python3 -I .claude/autopilot/autopilot.py status|pause|resume|install|uninstall`. While unpaused, the PC is kept awake (sleep blocked, shutdown not, D-110), except during a weekly-limit wait over 1 h with no session running (D-118).
 
 ## Token efficiency and parallelism
 - Start with `/project_status` (reads only `STATUS.md`). Read files by section (`offset`/`limit`) or `rg` first; never re-read a file already in context.

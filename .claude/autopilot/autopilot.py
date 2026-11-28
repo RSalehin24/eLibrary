@@ -25,6 +25,7 @@ import json
 import os
 import re
 import select
+import signal
 import shutil
 import subprocess
 import sys
@@ -149,15 +150,31 @@ def is_real_session(a: dict) -> bool:
 
 
 def is_alive(a: dict | None) -> bool:
-    return bool(a) and a.get("state") not in ("stopped", "exited")
+    """Listed with a live process (D-118: a crashed session's record keeps its last state)."""
+    return bool(a) and pid_alive(a) and a.get("state") not in ("stopped", "exited")
+
+
+def pid_alive(a: dict | None) -> bool:
+    try:
+        os.kill(int((a or {}).get("pid") or 0), 0)
+        return bool((a or {}).get("pid"))
+    except (OSError, ValueError):
+        return False
 
 
 def other_sessions_in_project(sid: str | None, listing: list[dict]) -> list[dict]:
+    """Running sessions in this project other than `sid`. A record without a live process (a stopped
+    or crashed session whose last state can be stale, D-118) and Claude's warm spares do not count."""
     root = str(PROJECT)
     return [a for a in listing
-            if a.get("sessionId") != sid
+            if a.get("sessionId") != sid and is_real_session(a) and pid_alive(a)
             and (a.get("cwd") == root or str(a.get("cwd", "")).startswith(root + "/"))
             and a.get("state") not in ("done", "stopped", "exited")]
+
+
+def is_busy(a: dict | None) -> bool:
+    """Mid-turn: background sessions report `state`, sessions in a terminal report `status`."""
+    return bool(a) and (a.get("state") == "working" or a.get("status") == "busy")
 
 
 def stop_session(cur: dict) -> None:
@@ -215,6 +232,14 @@ def limit_wait(t: float) -> float | None:
         if used is not None and reset and used >= cap and reset > t:
             waits.append(reset)
     return max(waits) if waits else None
+
+
+def weekly_wait(t: float) -> float | None:
+    """Epoch of the weekly reset while the weekly cap is reached, or None (D-118: the PC may sleep
+    while that wait is more than an hour away)."""
+    w = read_json(STATE / "limits.json", {}).get("seven_day") or {}
+    used, reset = w.get("used_percentage"), w.get("resets_at")
+    return reset if used is not None and reset and used >= WEEKLY_CAP and reset > t else None
 
 
 def keep_awake(on: bool) -> None:
@@ -429,10 +454,12 @@ def tick() -> None:
     if (STATE / "paused.json").exists():
         keep_awake(False)
         return
-    keep_awake(True)
     cur = current()
     listing = agents()
     wait = limit_wait(t)
+    weekly = weekly_wait(t)
+    session_running = bool(cur and is_alive(find_agent(cur["session_id"], listing)))
+    keep_awake(session_running or not weekly or weekly - t < 3600)
     if cur:
         sid = cur["session_id"]
         a = find_agent(sid, listing)
@@ -474,7 +501,7 @@ def tick() -> None:
         ho = None
     if ho:
         a = find_agent(ho["sid"], listing)
-        if a and a.get("state") == "working":
+        if is_busy(a):
             return  # the handing-over session is still finishing its turn
         listing = [x for x in listing if x.get("sessionId") != ho["sid"]]
     if other_sessions_in_project(None, listing):
@@ -485,10 +512,20 @@ def tick() -> None:
         return
     launch()
     if ho and current():
-        run([claude_bin(), "stop", ho["sid"][:8]])
-        run([claude_bin(), "rm", ho["sid"][:8]])
+        close_handed_over(ho["sid"], find_agent(ho["sid"], agents()))
         (STATE / "handover.json").unlink(missing_ok=True)
-        log(f"closed manual session {ho['sid'][:8]} after its handover")
+
+
+def close_handed_over(sid: str, a: dict | None) -> None:
+    """D-112/D-118: end the session that handed over. `claude stop` only stops background sessions;
+    a session in a terminal is ended with SIGTERM to its process (its conversation is kept)."""
+    if a and a.get("kind") == "background":
+        run([claude_bin(), "stop", sid[:8]])
+        run([claude_bin(), "rm", sid[:8]])
+    elif pid_alive(a):
+        with contextlib.suppress(OSError):
+            os.kill(int(a["pid"]), signal.SIGTERM)
+    log(f"closed manual session {sid[:8]} after its handover")
 
 
 def cmd_pause(args) -> None:
