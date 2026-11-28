@@ -23,7 +23,7 @@ impl BlobId {
         well_formed.then(|| Self(text.to_owned()))
     }
 
-    fn of(bytes: &[u8]) -> Self {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
         Self(hex(&Sha256::digest(bytes)))
     }
 

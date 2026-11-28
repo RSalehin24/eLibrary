@@ -4,7 +4,7 @@
 
 /// Largest accepted cover file.
 pub const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
-/// Largest accepted side in pixels; limits are mine, not yet in the limits table.
+/// Largest accepted side in pixels (limits table, provisional).
 pub const MAX_COVER_SIDE: u32 = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

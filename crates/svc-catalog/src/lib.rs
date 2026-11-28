@@ -3,6 +3,7 @@
 
 mod blobs;
 pub mod cover;
+pub mod epub;
 pub mod http;
 mod reply;
 mod slug;
