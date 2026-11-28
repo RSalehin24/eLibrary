@@ -31,6 +31,7 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parents[2]
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "elibrary-autopilot"
 UNIT = "elibrary-autopilot"
+AWAKE_UNIT = f"{UNIT}-awake.service"
 CTX_LIMIT = 75  # D-106: start a new session at 75 % context
 WEEKLY_CAP = 99  # D-108: stop unattended work at 99 % of the weekly limit
 FIVE_HOUR_CAP = 100
@@ -200,7 +201,20 @@ def limit_wait(t: float) -> float | None:
     return max(waits) if waits else None
 
 
+def keep_awake(on: bool) -> None:
+    """D-110: block sleep and idle while the autopilot is active (never shutdown, so the UPS
+    poweroff still works). The inhibitor lives in its own user unit."""
+    active = run(["systemctl", "--user", "is-active", AWAKE_UNIT]).stdout.strip() == "active"
+    if on and not active:
+        run(["systemctl", "--user", "start", AWAKE_UNIT])
+        log("keeping the PC awake (sleep and idle blocked)")
+    elif not on and active:
+        run(["systemctl", "--user", "stop", AWAKE_UNIT])
+        log("PC may sleep again")
+
+
 def pause(reason: str) -> None:
+    keep_awake(False)
     write_json(STATE / "paused.json", {"reason": reason, "at": now()})
     log(f"paused: {reason}")
     notify(f"Paused: {reason}")
@@ -332,7 +346,9 @@ def cmd_tick(_args) -> None:
 def tick() -> None:
     t = now()
     if (STATE / "paused.json").exists():
+        keep_awake(False)
         return
+    keep_awake(True)
     cur = current()
     listing = agents()
     wait = limit_wait(t)
@@ -410,6 +426,7 @@ def cmd_status(_args) -> None:
     w = limit_wait(now())
     print("waiting until:", fmt_time(w) if w else "no")
     print("timer:", run(["systemctl", "--user", "is-active", f"{UNIT}.timer"]).stdout.strip())
+    print("keep awake:", run(["systemctl", "--user", "is-active", AWAKE_UNIT]).stdout.strip())
     with contextlib.suppress(OSError):
         print("log:\n" + "".join((STATE / "log").read_text().splitlines(True)[-8:]))
 
@@ -485,6 +502,11 @@ def cmd_install(_args) -> None:
         "[Service]\nType=oneshot\n"
         f"ExecStart=/usr/bin/python3 -I {Path(__file__).resolve()} tick\n"
         "TimeoutStartSec=180\n")
+    (d / AWAKE_UNIT).write_text(
+        "[Unit]\nDescription=eLibrary autopilot: keep the PC awake while active (D-110)\n\n"
+        "[Service]\nType=simple\n"
+        "ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle --who=eLibrary-autopilot "
+        "--why=Claude-autopilot-is-active --mode=block /usr/bin/sleep infinity\n")
     (d / f"{UNIT}.timer").write_text(
         "[Unit]\nDescription=eLibrary autopilot supervisor timer\n\n"
         f"[Timer]\nOnActiveSec=2min\nOnUnitActiveSec={TICK_MINUTES}min\nAccuracySec=1min\n\n"
@@ -497,7 +519,8 @@ def cmd_install(_args) -> None:
 
 def cmd_uninstall(_args) -> None:
     run(["systemctl", "--user", "disable", "--now", f"{UNIT}.timer"])
-    for name in (f"{UNIT}.service", f"{UNIT}.timer"):
+    run(["systemctl", "--user", "stop", AWAKE_UNIT])
+    for name in (f"{UNIT}.service", f"{UNIT}.timer", AWAKE_UNIT):
         (unit_dir() / name).unlink(missing_ok=True)
     run(["systemctl", "--user", "daemon-reload"])
     print("timer removed; state kept in", STATE)

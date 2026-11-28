@@ -42,11 +42,11 @@ Precedence: the user's explicit instruction, then the nearest `AGENTS.md`/this f
 - End each stage with a short summary in the folder README and `planning/STATUS.md`.
 - Report what was changed vs only inspected, and what could not be verified.
 
-## Autopilot (D-104 to D-108)
+## Autopilot (D-104 to D-110)
 - Sessions started by the supervisor follow `.claude/autopilot/PROTOCOL.md`: one step per session, handoff in `STATUS.md`, commit, then `autopilot.py step-done`.
 - At 75% context (hook message), or at the end of a step, do the handoff; a fresh session continues the work.
 - UI: design in Figma and get the owner's approval before writing UI code.
-- Owner commands: `python3 -I .claude/autopilot/autopilot.py status|pause|resume|install|uninstall`.
+- Owner commands: `python3 -I .claude/autopilot/autopilot.py status|pause|resume|install|uninstall`. While unpaused, the PC is kept awake (sleep blocked, shutdown not, D-110).
 
 ## Token efficiency and parallelism
 - Start with `/project_status` (reads only `STATUS.md`). Read files by section (`offset`/`limit`) or `rg` first; never re-read a file already in context.
