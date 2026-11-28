@@ -114,5 +114,6 @@ Answered decisions only. Open questions live in [open-decisions](04-architecture
 | D-106 | 2026-11-29 | **A new session starts at 75% context or at the end of each step**; the same session is resumed only after a usage-limit stop. Hooks tell the session to do the handoff at 75% | owner instruction |
 | D-107 | 2026-11-29 | **Autopilot sessions commit each finished step on the current branch, never push** (this extends "commit only when asked" for autopilot steps) | owner choice (recommended option) |
 | D-108 | 2026-11-29 | **Unattended work stops at 99% of the weekly limit** and resumes after the weekly reset | owner free-text answer |
+| D-109 | 2026-11-29 | **Autopilot sessions are shown in VS Code, not Konsole** (amends D-105): the VS Code task "Autopilot: follow sessions" (`.vscode/tasks.json`, written by `autopilot.py install`, local because `.vscode/` is git-ignored) runs `autopilot.py attach --follow` on folder open and re-attaches to each new session. With VS Code closed, sessions run in the background with desktop notifications. Steps land on the main checkout's branch; `step-done` refuses to run from a worktree | owner choice (recommended option) |
 
 Pending approval (proposed, not decided): the dependency register contents themselves (approved as a batch at P1 start, npm after S-02).

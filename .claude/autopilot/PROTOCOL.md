@@ -1,13 +1,14 @@
 # Autopilot protocol
 
-Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-108) follow this protocol on top of `CLAUDE.md`.
+Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-109) follow this protocol on top of `CLAUDE.md`.
 
 ## One step per session
 
 1. Read `planning/STATUS.md` only, then just the documents the next step needs.
 2. Do exactly one step: one coherent slice that ends with green gates and a commit, such as one route group with its tests, one migration with its constraint tests, or one plan stage.
-3. Decisions: ask with `AskUserQuestion` (CLAUDE.md rule) and wait for the answer. Never assume one. The window stays open for the owner (`claude attach <id>`).
+3. Decisions: ask with `AskUserQuestion` (CLAUDE.md rule) and wait for the answer. Never assume one. The owner sees the session in the VS Code task "Autopilot: follow sessions" (D-109) or with `claude attach <id>`.
 4. UI work (D-104): design it in Figma first and get the owner's approval through `AskUserQuestion` before you write any UI code. While a design waits for approval, continue with backend work.
+5. Work in the main checkout on its current branch. The next session reads `STATUS.md` from there, so a worktree's commits must be fast-forwarded onto that branch before `step-done`, which refuses to run from a worktree. Subagents may use worktrees for isolation, but their results must be merged back the same way.
 
 ## End of a step (the handoff)
 

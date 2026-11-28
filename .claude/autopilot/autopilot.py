@@ -8,10 +8,12 @@ Subcommands
   tick              supervisor decision; run by the systemd user timer and by the Stop hook
   step-done [--wip] [--note TEXT]
                     called by Claude at the end of a step (autopilot session only)
+  attach [--follow] show the current session in this terminal; --follow re-attaches to each
+                    new session (the VS Code task "Autopilot: follow sessions" runs this, D-109)
   pause [REASON] | resume | status | install | uninstall
 
 Only the standard library and tools already on this machine are used
-(python3, systemd, konsole, notify-send, git, claude).
+(python3, systemd, notify-send, git, claude, VS Code tasks).
 """
 import argparse
 import contextlib
@@ -19,6 +21,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -144,17 +147,7 @@ def stop_session(cur: dict) -> None:
     short = cur.get("short_id") or cur["session_id"][:8]
     run([claude_bin(), "stop", short])
     run([claude_bin(), "rm", short])
-    if cur.get("window_unit"):
-        run(["systemctl", "--user", "stop", cur["window_unit"]])
     log(f"stopped session {short}")
-
-
-def open_window(short: str, n: int) -> str:
-    unit = f"{UNIT}-window-{n}"
-    run(["systemctl", "--user", "reset-failed", unit])
-    run(["systemd-run", "--user", f"--unit={unit}", "--collect", f"--working-directory={PROJECT}",
-         "konsole", "--separate", "--workdir", str(PROJECT), "-e", claude_bin(), "attach", short])
-    return unit
 
 
 def launch(resume_sid: str | None = None) -> None:
@@ -180,17 +173,16 @@ def launch(resume_sid: str | None = None) -> None:
         time.sleep(1)
     if not sid:
         sid = short
-    unit = open_window(short, n)
     state["launches"] = [t for t in state["launches"] if now() - t < 3600] + [now()]
     write_json(STATE / "counters.json", state)
-    set_current({"session_id": sid, "short_id": short, "window_unit": unit, "started_at": now(),
+    set_current({"session_id": sid, "short_id": short, "started_at": now(),
                  "resumed": bool(resume_sid), "n": n})
     if resume_sid:
         s = read_json(session_path(sid), {})
         s.pop("rate_limited_at", None)
         s["last_event"] = "resumed"
         write_json(session_path(sid), s)
-    log(f"{'resumed' if resume_sid else 'started'} session {short} (#{n}) window {unit}")
+    log(f"{'resumed' if resume_sid else 'started'} session {short} (#{n})")
     notify(f"{'Resumed' if resume_sid else 'Started'} session {short}. Open it: claude attach {short}")
 
 
@@ -315,6 +307,12 @@ def cmd_step_done(args) -> None:
     if not cur or cur.get("session_id") != sid:
         print("Not the autopilot session; nothing recorded. In a manual session, tell the owner the step is done.")
         return
+    top = run(["git", "rev-parse", "--show-toplevel"]).stdout.strip()
+    if top and Path(top).resolve() != PROJECT:
+        print(f"Refused: run from a worktree ({top}). The next session reads the main checkout, so "
+              f"commit there, fast-forward the current branch of {PROJECT} to your branch "
+              "(`git merge --ff-only <branch>`), then run step-done from the main checkout.")
+        sys.exit(1)
     dirty = run(["git", "status", "--porcelain"], cwd=PROJECT).stdout.strip()
     if dirty and not args.wip:
         print("Refused: the working tree has uncommitted changes. Commit the finished step first, "
@@ -416,6 +414,65 @@ def cmd_status(_args) -> None:
         print("log:\n" + "".join((STATE / "log").read_text().splitlines(True)[-8:]))
 
 
+def cmd_attach(args) -> None:
+    """Attach to the current autopilot session; with --follow, keep following new sessions."""
+    attached = None
+    stdin_open = True
+    while True:
+        cur = current()
+        live = cur and find_agent(cur["session_id"], agents())
+        if live and cur["session_id"] != attached:
+            attached = cur["session_id"]
+            print(f"\n== autopilot session {cur['short_id']} ==", flush=True)
+            subprocess.run([claude_bin(), "attach", cur["short_id"]], cwd=PROJECT, check=False)
+            if not args.follow:
+                return
+            print("\nDetached. Press Enter to re-attach; the next session attaches by itself.", flush=True)
+            continue
+        if not args.follow:
+            print("No autopilot session is running.", read_json(STATE / "paused.json", None) or "")
+            return
+        if not live:
+            paused = read_json(STATE / "paused.json", None)
+            wait = limit_wait(now())
+            why = (f"paused: {paused['reason']}" if paused else
+                   f"waiting for the usage limit reset at {fmt_time(wait)}" if wait else
+                   "waiting for the next session")
+            print(f"\r{time.strftime('%H:%M')} {why}"[:200].ljust(80), end="", flush=True)
+        if stdin_open:
+            ready, _, _ = select.select([sys.stdin], [], [], 10)
+            if ready:
+                if sys.stdin.readline() == "":
+                    stdin_open = False  # no keyboard (EOF): only follow new sessions
+                else:
+                    attached = None  # Enter: re-attach to the same session
+        else:
+            time.sleep(10)
+
+
+VSCODE_TASK = {
+    "label": "Autopilot: follow sessions",
+    "type": "process",
+    "command": "/usr/bin/python3",
+    "args": ["-I", "${workspaceFolder}/.claude/autopilot/autopilot.py", "attach", "--follow"],
+    "isBackground": True,
+    "problemMatcher": [],
+    "presentation": {"reveal": "always", "panel": "dedicated", "focus": False, "echo": False},
+    "runOptions": {"runOn": "folderOpen"},
+}
+
+
+def install_vscode_task() -> str:
+    path = PROJECT / ".vscode" / "tasks.json"
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {"version": "2.0.0", "tasks": []}
+    except ValueError:
+        return f"{path} is not plain JSON (comments?); add the task by hand: {json.dumps(VSCODE_TASK)}"
+    data["tasks"] = [t for t in data.get("tasks", []) if t.get("label") != VSCODE_TASK["label"]] + [VSCODE_TASK]
+    write_json(path, data)
+    return f"VS Code task written to {path}"
+
+
 def unit_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd/user"
 
@@ -435,6 +492,7 @@ def cmd_install(_args) -> None:
     run(["systemctl", "--user", "daemon-reload"])
     r = run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"])
     print(r.stdout + r.stderr or f"installed and enabled {UNIT}.timer (every {TICK_MINUTES} min)")
+    print(install_vscode_task())
 
 
 def cmd_uninstall(_args) -> None:
@@ -456,6 +514,9 @@ def main() -> None:
     sp.add_argument("--wip", action="store_true")
     sp.add_argument("--note", default="")
     sp.set_defaults(fn=cmd_step_done)
+    ap = sub.add_parser("attach")
+    ap.add_argument("--follow", action="store_true")
+    ap.set_defaults(fn=cmd_attach)
     pp = sub.add_parser("pause")
     pp.add_argument("reason", nargs="?")
     pp.set_defaults(fn=cmd_pause)
