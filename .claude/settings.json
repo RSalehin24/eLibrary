@@ -32,7 +32,8 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "python3 -I \"${CLAUDE_PROJECT_DIR:-.}/.claude/autopilot/autopilot.py\" statusline"
+    "command": "python3 -I \"${CLAUDE_PROJECT_DIR:-.}/.claude/autopilot/autopilot.py\" statusline",
+    "refreshInterval": 5
   },
   "hooks": {
     "PostToolUse": [

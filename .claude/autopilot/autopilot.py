@@ -269,13 +269,14 @@ def cmd_statusline(_args) -> None:
 
 def other_sessions_text(sid: str, t: float) -> str:
     """D-116: '+2 sessions (1 needs input)' for the other Claude sessions on this PC (all projects).
-    The listing is cached for 10 s so the status line stays cheap."""
+    Only running sessions count (a listed record without a pid is a stopped session whose last
+    state can be stale). The listing is cached for 4 s; the status line re-runs every 5 s."""
     cache = read_json(STATE / "agents-cache.json", {})
-    if t - cache.get("ts", 0) > 10:
+    if t - cache.get("ts", 0) > 4:
         cache = {"ts": t, "agents": agents()}
         with contextlib.suppress(OSError):
             write_json(STATE / "agents-cache.json", cache)
-    rest = [a for a in cache.get("agents", []) if a.get("sessionId") != sid]
+    rest = [a for a in cache.get("agents", []) if a.get("sessionId") != sid and a.get("pid")]
     if not rest:
         return ""
     waiting = sum(1 for a in rest if a.get("state") == "blocked" or a.get("status") == "waiting")
