@@ -343,21 +343,6 @@ def cmd_hook(_args) -> None:
                                                       "additionalContext": " ".join(msgs)}}))
         return
 
-    if ev == "SessionStart" and not auto and data.get("source") in ("startup", "resume"):
-        a = cur and find_agent(cur["session_id"], agents())
-        if a:
-            short = cur["short_id"]
-            msg = (f"Autopilot session {short} (\"{a.get('name')}\", {a.get('state')}) is already running "
-                   "in this project; two sessions editing the same files can conflict (D-115). To continue "
-                   f"in it: open the VS Code terminal \"Autopilot: follow sessions\" or run `claude attach {short}`. "
-                   "To work here instead: run `python3 -I .claude/autopilot/autopilot.py pause` (no new "
-                   f"autopilot sessions) and `claude stop {short}` (ends the running one; its "
-                   "uncommitted work stays in the tree).")
-            print(json.dumps({"systemMessage": msg, "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": "Before anything else, warn the owner in your first reply: " + msg}}))
-        return
-
     if ev == "Stop" and not auto:
         ho = read_json(STATE / "handover.json", None)
         if ho and ho.get("sid") == sid:
@@ -408,6 +393,10 @@ def cmd_handover(args) -> None:
         if cur:  # the last autopilot session is gone; the handover replaces it
             set_current(None)
         write_json(STATE / "handover.json", {"sid": sid, "at": now(), "note": args.note, "wip": args.wip})
+    # D-117: a session that handed over no longer holds the project, so the fresh one is not blocked.
+    one = Path.home() / ".claude" / "hooks" / "one-session.py"
+    if one.exists():
+        run([sys.executable, "-I", str(one), "release", sid])
     log(f"handover from manual session {str(sid)[:8]}: {args.note}")
     print("Handover recorded. End your turn now: once this session is idle, the supervisor closes it "
           "and starts a fresh autopilot session from planning/STATUS.md (shown in the VS Code task).")
