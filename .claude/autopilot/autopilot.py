@@ -259,7 +259,7 @@ def cmd_statusline(_args) -> None:
     for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
         w = rl.get(key) or {}
         if w.get("used_percentage") is not None:
-            parts.append(f"{label} {w['used_percentage']:.0f}% ↻{fmt_time(w.get('resets_at'))}")
+            parts.append(f"{label} {w['used_percentage']:.0f}% resets {fmt_time(w.get('resets_at'))}")
     cur = current()
     if cur and cur.get("session_id") == sid:
         parts.append("autopilot")
