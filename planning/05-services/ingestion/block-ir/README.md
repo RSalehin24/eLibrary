@@ -8,7 +8,7 @@ The intermediate representation that makes conservation checkable. It is an in-m
 
 ```rust
 pub struct Block {
-    pub id: BlockId,             // hash(page sha256, dom_path, ordinal): stable across reruns
+    pub id: BlockId,             // hash(page url_key + sha256, dom_path, ordinal): stable across reruns; the url key keeps identical pages apart (I-42)
     pub kind: BlockKind,         // Heading{level 1..6} | Paragraph | ListItem{depth} | Quote | Image | Separator | TableRow | Verse
     pub text: DisplayText,       // NFC, whitespace-collapsed plain text
     pub html: SafeHtml,          // sanitized inline markup (strong, em, a, br, sup, sub, ruby)

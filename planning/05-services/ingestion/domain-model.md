@@ -66,6 +66,7 @@ Typed errors (REQ-ING-006), a closed Rust enum, never derived from message text:
 |---|---|
 | `scrape_pages` (`request_id`, `url_key`, `kind` landing\|toc\|lesson\|topic\|image, `http_status`, `sha256`, `size_bytes`, `path`, `leaf_state` text\|empty_at_source\|unreachable\|locked, `fetched_at`); PK `(request_id, url_key)` | metadata only |
 | `/data/ingestion/scrape/<request_id>/<sha256>` | page bodies and images as files, written atomically (temp file + rename), reused on retry |
+| `/data/ingestion/scrape/<request_id>/manifest.json` | the scrape manifest: landing page, unified contents, page states, hints; no page text; written atomically ([acquisition](acquisition/README.md), "Scrape manifest") |
 
 No page body is ever stored in a table row, a request row or a job column. Files are removed by the `retention` job: when the request is terminal for 7 days (provisional) and in every case 30 days after `fetched_at` (REQ-ING-012, REQ-ING-034). A request is reprocessable from its cache only while the cache exists; afterwards it must be re-scraped.
 

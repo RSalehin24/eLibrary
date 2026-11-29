@@ -15,12 +15,13 @@ const ID_BYTES: usize = 16;
 pub struct BlockId([u8; ID_BYTES]);
 
 impl BlockId {
-    /// The id of the block at `ordinal` under `dom_path` on the page whose content hash is
-    /// `page_sha256`.
+    /// The id of the block at `ordinal` under `dom_path` on the page named by `page`: the page's
+    /// content hash, together with its url key when two pages may share a hash (see
+    /// [`Origin::block_id`]).
     #[must_use]
-    pub fn derive(page_sha256: &str, dom_path: &str, ordinal: u32) -> Self {
+    pub fn derive(page: &str, dom_path: &str, ordinal: u32) -> Self {
         let mut hasher = Sha256::new();
-        hasher.update(page_sha256.as_bytes());
+        hasher.update(page.as_bytes());
         hasher.update([0]);
         hasher.update(dom_path.as_bytes());
         hasher.update([0]);
@@ -152,10 +153,13 @@ pub struct Origin {
 }
 
 impl Origin {
-    /// The id every block with this origin carries.
+    /// The id every block with this origin carries. It covers the page's url key as well as its
+    /// content hash: two chapters with identical bodies share a hash, and their blocks must
+    /// still be told apart in the ledger (I-42).
     #[must_use]
     pub fn block_id(&self) -> BlockId {
-        BlockId::derive(&self.page.sha256, &self.dom_path, self.ordinal)
+        let page = format!("{}\0{}", self.page.url_key, self.page.sha256);
+        BlockId::derive(&page, &self.dom_path, self.ordinal)
     }
 }
 
@@ -234,6 +238,20 @@ mod tests {
         assert_ne!(base, BlockId::derive("abc", "html>body>p[2]", 3));
         assert_ne!(base, BlockId::derive("abc", "html>body>p[1]", 4));
         assert_ne!(BlockId::derive("ab", "c", 0), BlockId::derive("a", "bc", 0));
+    }
+
+    #[test]
+    fn identical_pages_at_different_urls_give_different_block_ids() {
+        let at = |url: &str| Origin {
+            page: PageRef {
+                url_key: url.to_owned(),
+                sha256: "same".to_owned(),
+            },
+            dom_path: "html>p[1]".to_owned(),
+            ordinal: 0,
+        };
+        assert_ne!(at("/a/").block_id(), at("/b/").block_id());
+        assert_eq!(at("/a/").block_id(), at("/a/").block_id());
     }
 
     #[test]

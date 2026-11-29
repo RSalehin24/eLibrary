@@ -33,6 +33,27 @@ Access uses only the owner's own account via a cookie the owner supplies (D-99);
 | Cancel | the cancel flag is read before every page; the cursor (next page index) is persisted so retry resumes |
 | Output | page bodies and images written atomically as files `/data/ingestion/scrape/<request_id>/<sha256>`, metadata row `scrape_pages`; removed by retention (7 days after a terminal state, 30 days at the latest); no body in any row |
 
+## Scrape manifest and cache layout (design note, 2026-11-29)
+
+What `curate` reads. The cache directory `/data/ingestion/scrape/<request_id>/` holds the page bodies as `<sha256>` files (unchanged) and one `manifest.json`, written atomically (temp file and rename) when the scrape job ends and again whenever a later scrape changes a page. The manifest holds no page text. It is derived from the `scrape_pages` rows plus what only the adapter knows (the contents), so `curate` is a pure function of the manifest, the page files, the ruleset and the overrides.
+
+| Field | Content |
+|---|---|
+| `book` | the book id ingestion chose for this request |
+| `landing` | `{url_key, sha256, state}` of the book's landing page (front matter; back matter after the contents) |
+| `toc` | the unified contents in source order, every contents page merged by the adapter: `{path, title, depth}` per entry, the shape `domain-structure::TocEntry` takes (the adapter's `discover` finds the pages, so it is the one place that already reads the contents markup) |
+| `pages` | one `{url_key, sha256, state}` per fetched chapter page, `state` as `leaf_state` (`text`, `empty_at_source`, `locked`, `unreachable`); matched to the contents by `url_key == path`, in any order |
+| `hints` | the title and author the source gives, to recognise echoes in the front matter |
+
+Rules the composer (`crates/domain-compose`, a pure function `compose(manifest, rules, loader)`) applies:
+
+1. **Which pages are read.** Only the landing page and the pages that a node of the Type A tree names are parsed. A manifest page no node asks for (for example a cross-reference) is listed in `unused_pages` and never read, so its blocks never enter the ledger.
+2. **Regions of the landing page.** Its content blocks are the front matter. The adapter marks the contents list inside the content with a chrome class of reason `Navigation`; the first such chrome block that comes after the first content block is the marker, and the content blocks after it are the back matter. Furniture before the content (a site header) or after all of it (a footer) is not a marker and moves nothing. No marker means no back matter. This is my reading of the source's layout and is not checked against a real page: the first fixture set from the owner's account decides it (open item).
+3. **Completeness (REQ-ING-018).** Every leaf of the contents is counted: `fetched` (blocks found), `empty_at_source` (state `empty_at_source`, or a page that held only chrome) or missing (`locked`, `unreachable`, a cache file that is gone, an unreadable page, or no manifest entry). `missing` must be empty to build; each case is also an `Issue`, never silent. A parent page is optional.
+4. **Conservation.** Every block and chrome block of every page read goes into one ledger; chrome is dropped as `SourceChrome`, the tree and the front and back placement account for the rest, and `verify` runs before the result is returned. A lost block is `ComposeError::Conservation`, never a pass.
+5. **Block ids** include the page's url key as well as its hash (I-42), so two chapters with identical bodies stay apart.
+6. **Not here yet:** a contents-less source (Type B), images and the cover, entities from the book-info lines, the label and template file readers, the JSON reader for the manifest and the `curate` executor.
+
 ## Source credential (REQ-ING-011)
 
 One explicit credential: a cookie file in a read-only secret mount shared by `ingestion-api` and `ingestion-worker` (Netscape or header format, parsed by the adapter). It is rotated by replacing the file, with no rebuild. The database stores only status and expiry (`credential_status`); the console shows `valid`, `expiring` (3 days before `expires_at`, provisional), `expired` or `missing`. The cookie is sent on GETs only to allow-listed hosts and never appears in argv, logs, a response, the database or the browser. A probe job (`check_credential`, daily and on `POST /credential/check`) issues one authenticated GET. State machine: [state machines](../state-machines.md) section 8.

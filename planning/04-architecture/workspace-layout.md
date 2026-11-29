@@ -32,6 +32,7 @@ elibrary/                       (this repository; legacy kept read-only in archi
 │   │   ├── domain-entities     name parsing, roles, alias matching, duplicate policy
 │   │   ├── domain-html         the shared allow-list sanitizer: `sanitize(Profile, &str) -> SafeHtml` on `ammonia` (D-119)
 │   │   ├── domain-builders     EPUB writer and audit, preview text (deterministic)
+│   │   ├── domain-compose      Composer: scrape manifest and cached pages to blocks, section tree and verified ledger (pure)
 │   │   └── domain-anchor       Anchor type, re-anchoring against a reading copy
 │   └── svc-*/                  one binary per service
 │       ├── svc-gateway (routing, identity check, rate limits, CSRF; no database)

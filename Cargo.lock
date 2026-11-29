@@ -475,6 +475,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-compose"
+version = "0.1.0"
+dependencies = [
+ "contracts-ids",
+ "domain-classify",
+ "domain-document",
+ "domain-parse",
+ "domain-ruleset",
+ "domain-structure",
+ "domain-text",
+ "proptest",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "domain-credentials"
 version = "0.1.0"
 dependencies = [
