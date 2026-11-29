@@ -55,7 +55,8 @@ through this table.
 | Gateway | open SSE streams (total / per user) | 20 / 3 (provisional, D-88) | 429 |
 | Gateway | per-upstream concurrency | 64 (provisional, D-88) | 503 |
 | Kindle | requests per user | 10 / hour (provisional, D-88) | 429 `rate_limited` |
-| Events | pull batch / retention | 500 / 30 d and only past all consumer cursors | alert on cursor lag > 5 min |
+| Events | pull batch / retention | 500 (default 100) / 30 d and only past all consumer cursors | 422 `validation_failed` outside 1 to 500; alert on cursor lag > 5 min |
+| Catalog | internal resync listing page (`GET /internal/books`) | 1 to 500, default 100 (provisional, assistant proposal) | 422 `validation_failed` |
 | Audit | retention | 1 year (D-40) | pruned by job |
 | DB | statement timeout | 5 s (read) / 30 s (write) | error |
 | DB | pool size per service | 10 | queued, then 503 |

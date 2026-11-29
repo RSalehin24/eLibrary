@@ -1,6 +1,6 @@
 //! The internal routes (`/internal/...`): only a service with a valid service token may call them,
-//! and each route names the callers it serves. This stage: the staged upload and the publish call
-//! of ingestion (D-121, REQ-CAT-022).
+//! and each route names the callers it serves. Here: the staged upload and the publish call of
+//! ingestion (D-121, REQ-CAT-022); the reads of other services are in `internal_reads`.
 
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use crate::blobs::{BlobId, BlobStore};
 use crate::cover;
 use crate::epub::{self, MAX_EPUB_BYTES};
 use crate::intake::{Intake, IntakeError, PublishBody};
+use crate::internal_reads;
 use crate::preview;
 use crate::publish::{self, Asset, Call, Outcome, PublishError};
 use crate::reply::{CatalogCode, Failure, internal_json};
@@ -61,14 +62,20 @@ pub fn peer_verifier(source: &impl ConfigSource) -> Result<Verifier, BuildError>
 }
 
 pub(crate) fn routes(internal: Internal) -> Router {
+    let internal = Arc::new(internal);
     Router::new()
         .route("/internal/books/{id}/staged/{sha256}", put(stage_route))
         .route("/internal/books/{id}/versions", post(publish_route))
-        .with_state(Arc::new(internal))
+        .with_state(Arc::clone(&internal))
+        .merge(internal_reads::routes(internal))
 }
 
 /// Refuses a request without a valid token or from a caller the route does not serve.
-fn caller_only(headers: &HeaderMap, internal: &Internal, allowed: &[&str]) -> Result<(), Failure> {
+pub(crate) fn caller_only(
+    headers: &HeaderMap,
+    internal: &Internal,
+    allowed: &[&str],
+) -> Result<(), Failure> {
     let token = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -84,8 +91,9 @@ fn caller_only(headers: &HeaderMap, internal: &Internal, allowed: &[&str]) -> Re
         .ok_or(Failure::ServiceToken)
 }
 
-fn book_id(text: &str) -> Result<Uuid, Failure> {
-    Uuid::parse_str(text).map_err(|_| Failure::Invalid("id"))
+/// A UUID path or query parameter; `field` names it in the refusal.
+pub(crate) fn uuid_param(text: &str, field: &'static str) -> Result<Uuid, Failure> {
+    Uuid::parse_str(text).map_err(|_| Failure::Invalid(field))
 }
 
 async fn read_body(body: Body, limit: usize) -> Result<Bytes, Failure> {
@@ -104,7 +112,7 @@ async fn stage_route(
 ) -> Result<Response, Failure> {
     let (parts, body) = request.into_parts();
     caller_only(&parts.headers, &internal, INGESTION)?;
-    book_id(&id)?;
+    uuid_param(&id, "id")?;
     let declared = BlobId::parse(&sha256).ok_or(Failure::Invalid("sha256"))?;
     let bytes = read_body(body, MAX_STAGED_BYTES).await?;
     if bytes.is_empty() || BlobId::of(&bytes) != declared {
@@ -123,7 +131,7 @@ async fn publish_route(
 ) -> Result<Response, Failure> {
     let (parts, body) = request.into_parts();
     caller_only(&parts.headers, &internal, INGESTION)?;
-    let book_id = book_id(&id)?;
+    let book_id = uuid_param(&id, "id")?;
     let intake = parse_intake(&read_body(body, MAX_METADATA_BYTES).await?)?;
     if let Some(found) = publish::existing(&internal.pool, book_id, &intake.build_hash).await? {
         return Ok(internal_json(StatusCode::OK, &found));

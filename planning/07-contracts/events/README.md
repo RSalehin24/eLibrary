@@ -6,6 +6,7 @@ Status: DRAFT (pull-based outbox, no broker; [ADR-0022](../../04-architecture/ad
 
 - A producer inserts an `events` row in the same transaction as the change (`cursor` bigserial).
 - `GET /internal/events?after=<cursor>&limit=<n>` (service token; default and maximum batch in [limits](../../04-architecture/cross-cutting/limits.md)) returns `{ "events": [Envelope], "next": cursor }`, ascending, at-least-once, ordered only within one producer. Details: [HTTP conventions](../http/README.md).
+- Cursor order is commit order: a producer takes one transaction-level advisory lock (catalog: `outbox::ORDER_LOCK`) before its first event insert, as the last lock of the transaction, and holds it until commit. Without it a consumer could read cursor 6 while cursor 5 is still uncommitted and pass 5 for good. Gaps from rolled-back inserts remain and are harmless.
 - A consumer stores its own cursor (`event_cursors`), applies each event idempotently, and advances the cursor in the same transaction as the effect. It tolerates duplicates, restarts and gaps in time. A consumer that lost its cursor resynchronizes from the owner's listing endpoint; events are a trigger, not the only source of truth.
 - Retention (30 days) and pruning wait for known consumer cursors; alert on consumer lag above 5 minutes.
 - Payloads carry ids and the minimum data; never secrets, addresses, links, document text or book text.

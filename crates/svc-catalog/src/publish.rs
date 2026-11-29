@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::blobs::{BlobId, BlobStore};
 use crate::intake::{Credit, Intake};
 use crate::jobs::SWEEP_LOCK;
+use crate::outbox;
 
 const ACTOR: &str = "service:ingestion";
 
@@ -168,13 +169,14 @@ async fn write_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::E
 }
 
 /// `book.published`, `book.version_changed` (`replaced`) when an older version was superseded,
-/// and the audit row.
+/// and the audit row; under the outbox order lock, the last lock this transaction takes.
 async fn write_events(
     tx: &mut Tx<'_>,
     draft: &Draft<'_>,
     (slug, superseded): (&str, Option<Uuid>),
 ) -> Result<(), sqlx::Error> {
     let call = draft.call;
+    outbox::hold_order(tx).await?;
     let epub = call.assets.iter().find(|asset| asset.kind == "epub");
     let payload = json!({
         "book_id": call.book_id, "slug": slug, "version_id": draft.version_id,
