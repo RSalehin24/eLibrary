@@ -209,11 +209,15 @@ services:
       ELIBRARY_DATABASE_USER: catalog
       ELIBRARY_BLOB_ROOT: /data/catalog/blobs
       ELIBRARY_DATABASE_PASSWORD_FILE: /run/secrets/catalog_db_password
-      ELIBRARY_SERVICE_CALLERS: ingestion:1:/run/secrets/service_token_key_ingestion,reader:1:/run/secrets/service_token_key_reader,notify:1:/run/secrets/service_token_key_notify
+      ELIBRARY_SERVICE_CALLERS: gateway:1:/run/secrets/service_token_key_gateway,ingestion:1:/run/secrets/service_token_key_ingestion,reader:1:/run/secrets/service_token_key_reader,notify:1:/run/secrets/service_token_key_notify
+      ELIBRARY_SERVICE_TOKEN_KEY_FILE: /run/secrets/service_token_key_catalog
+      ELIBRARY_UPSTREAM_IDENTITY: http://identity:8080
     volumes:
       - catalog-blobs:/data/catalog/blobs
     secrets:
       - catalog_db_password
+      - service_token_key_catalog
+      - service_token_key_gateway
       - service_token_key_ingestion
       - service_token_key_reader
       - service_token_key_notify

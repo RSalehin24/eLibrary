@@ -31,7 +31,7 @@ pub fn key() -> Result<SigningKey, Failure> {
 /// Every caller is known to catalog; each route serves only some of them.
 pub fn verifier() -> Result<Verifier, Failure> {
     let mut ring = KeyRing::default();
-    for service in ["ingestion", "reader", "notify", "identity"] {
+    for service in ["ingestion", "reader", "notify", "identity", "gateway"] {
         let owner = KeyOwner {
             service: ServiceName::parse(service)?,
             id: KeyId(1),

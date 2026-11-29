@@ -2050,6 +2050,7 @@ dependencies = [
  "domain-text",
  "platform-config",
  "platform-http",
+ "platform-internal-http",
  "platform-obs",
  "platform-service-token",
  "platform-startup",

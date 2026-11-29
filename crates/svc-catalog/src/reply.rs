@@ -1,13 +1,19 @@
 //! Responses: the one error envelope, the public cache header and the slug redirect.
 
 use axum::Json;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, LOCATION, X_CONTENT_TYPE_OPTIONS};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_TYPE, ETAG, LOCATION, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use contracts_http::{CommonErrorCode, ErrorBody, ErrorEnvelope};
 use serde::Serialize;
 
 const PUBLIC_CACHE: &str = "public, max-age=60";
+const PRIVATE_CACHE: &str = "private, no-store";
+const PEER_RETRY_SECONDS: u64 = 5;
+const NO_BOOK: (CommonErrorCode, &str) = (CommonErrorCode::NotFound, "There is no such book.");
+const BROKEN: (CommonErrorCode, &str) = (CommonErrorCode::InternalError, "Something went wrong.");
 
 /// Every way the routes fail; the single place that maps them to HTTP.
 pub(crate) enum Failure {
@@ -28,6 +34,16 @@ pub(crate) enum Failure {
     FinalStatus,
     /// A catalog refusal from the error catalog's "Catalog" table.
     Catalog(CatalogCode),
+    /// A signed-in route reached without a stamped user.
+    Unauthenticated,
+    /// Identity denied the scope for this user and book.
+    Forbidden,
+    /// Identity did not answer; nothing is allowed on error.
+    PeerUnavailable,
+    /// The per-user limit is reached; seconds until it frees.
+    RateLimited(u64),
+    /// The `Idempotency-Key` was used before with another request.
+    IdempotencyConflict,
     Internal,
 }
 
@@ -38,6 +54,8 @@ pub(crate) enum CatalogCode {
     SlugTaken,
     /// Internal publish: checksum, size or type mismatch, or an artifact that was never staged.
     InvalidArtifact,
+    /// No Kindle address at the index, or a file above the Kindle size cap.
+    KindleNotAvailable,
 }
 
 impl CatalogCode {
@@ -57,6 +75,11 @@ impl CatalogCode {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid_artifact",
                 "An artifact is missing or does not match its checksum, size or type.",
+            ),
+            Self::KindleNotAvailable => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "kindle_not_available",
+                "This book cannot be sent to that Kindle address.",
             ),
         }
     }
@@ -98,25 +121,60 @@ impl IntoResponse for Failure {
                 Some(field),
             ),
             Self::Catalog(code) => code.respond(),
-            Self::NotFound => plain(CommonErrorCode::NotFound, "There is no such book."),
+            Self::PeerUnavailable => retry_after(self.plain(), PEER_RETRY_SECONDS),
+            Self::RateLimited(wait) => retry_after(self.plain(), wait),
+            Self::NotFound
+            | Self::ServiceToken
+            | Self::BodyTooLarge
+            | Self::InvalidTransition
+            | Self::NoKindleRequest
+            | Self::FinalStatus
+            | Self::Unauthenticated
+            | Self::Forbidden
+            | Self::IdempotencyConflict
+            | Self::Internal => self.plain(),
+        }
+    }
+}
+
+impl Failure {
+    /// The envelope of a failure without a field or extra header.
+    fn plain(&self) -> Response {
+        let (code, message) = match self {
+            Self::NotFound | Self::Moved(_) => NO_BOOK,
             // why: the error catalog maps a caller the route does not serve to 401 as well.
-            Self::ServiceToken => plain(
+            Self::ServiceToken => (
                 CommonErrorCode::ServiceTokenInvalid,
                 "The service token is missing or not valid.",
             ),
-            Self::BodyTooLarge => plain(CommonErrorCode::BodyTooLarge, "The body is too large."),
-            Self::InvalidTransition => plain(CommonErrorCode::InvalidTransition, "Book deleted."),
-            Self::NoKindleRequest => plain(
+            Self::BodyTooLarge => (CommonErrorCode::BodyTooLarge, "The body is too large."),
+            Self::InvalidTransition => (CommonErrorCode::InvalidTransition, "Book deleted."),
+            Self::NoKindleRequest => (
                 CommonErrorCode::NotFound,
                 "There is no such Kindle request.",
             ),
-            Self::FinalStatus => plain(
+            Self::FinalStatus => (
                 CommonErrorCode::InvalidTransition,
                 "The Kindle request already has a final status.",
             ),
-            Self::Internal => plain(CommonErrorCode::InternalError, "Something went wrong."),
-        }
+            Self::Unauthenticated => (CommonErrorCode::Unauthenticated, "Sign in first."),
+            Self::Forbidden => (CommonErrorCode::Forbidden, "This is not allowed for you."),
+            Self::PeerUnavailable => (CommonErrorCode::PeerUnavailable, "Try again shortly."),
+            Self::RateLimited(_) => (CommonErrorCode::RateLimited, "Too many requests; wait."),
+            Self::IdempotencyConflict => (
+                CommonErrorCode::IdempotencyConflict,
+                "The Idempotency-Key was used with another request.",
+            ),
+            // why: `Invalid` and `Catalog` carry their own envelope in `into_response`.
+            Self::Invalid(_) | Self::Catalog(_) | Self::Internal => BROKEN,
+        };
+        plain(code, message)
     }
+}
+
+fn retry_after(mut response: Response, seconds: u64) -> Response {
+    set(response.headers_mut(), RETRY_AFTER, &seconds.to_string());
+    response
 }
 
 fn plain(code: CommonErrorCode, message: &str) -> Response {
@@ -201,5 +259,14 @@ pub(crate) fn internal_json<T: Serialize>(status: StatusCode, body: &T) -> Respo
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// A signed-in user's JSON body: never stored by any cache.
+pub(crate) fn private_json<T: Serialize>(status: StatusCode, body: &T) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static(PRIVATE_CACHE));
     response
 }

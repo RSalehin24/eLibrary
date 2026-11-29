@@ -1,5 +1,5 @@
 //! The public read routes under `/api/catalog`: no session, metadata only (D-34). The gateway
-//! rate-limits them; the handlers only read.
+//! rate-limits them; the handlers only read. The signed-in routes are in `signed_in`.
 
 use axum::Router;
 use axum::extract::{Path, RawQuery, State};
@@ -13,9 +13,11 @@ use platform_time::SystemClock;
 use sqlx::PgPool;
 
 use crate::blobs::BlobStore;
+use crate::identity_link::IdentityLink;
 pub use crate::internal::Internal;
 use crate::internal::{self, peer_verifier};
 use crate::reply::{Failure, not_modified, public_image, public_json};
+pub use crate::signed_in::SignedIn;
 use crate::slug::SlugParam;
 use crate::store::{self, Cursor, Lookup};
 
@@ -42,20 +44,34 @@ struct AppState {
 type BuildError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The routes under `/api/catalog` and `/internal` over `blobs`, with the peer token keys of
-/// `ELIBRARY_SERVICE_CALLERS` (D-101).
+/// `ELIBRARY_SERVICE_CALLERS` (D-101) and the link to identity.
 ///
 /// # Errors
-/// A peer key is malformed or unreadable.
+/// A peer key, catalog's own key or the identity address is missing, malformed or unreadable.
 pub fn routes(pool: PgPool, blobs: BlobStore) -> Result<Router, BuildError> {
     let verifier = peer_verifier(&EnvSource)?;
     let public = routes_with(pool.clone(), blobs.clone());
+    let signed = SignedIn {
+        pool: pool.clone(),
+        verifier: verifier.clone(),
+        clock: Box::new(SystemClock),
+        identity: IdentityLink::from_config(&EnvSource)?,
+    };
     let internal = Internal {
         pool,
         blobs,
         verifier,
         clock: Box::new(SystemClock),
     };
-    Ok(public.merge(internal_routes_with(internal)))
+    Ok(public
+        .merge(signed_in_routes_with(signed))
+        .merge(internal_routes_with(internal)))
+}
+
+/// The signed-in routes under `/api/catalog` (Kindle send and requests), which only the gateway
+/// may call.
+pub fn signed_in_routes_with(signed: SignedIn) -> Router {
+    crate::signed_in::routes(signed)
 }
 
 /// The routes under `/internal`, checking service tokens at the time `internal.clock` gives.

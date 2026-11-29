@@ -16,6 +16,7 @@ domain-html = { path = "../domain-html" }
 domain-text = { path = "../domain-text" }
 platform-config = { path = "../platform-config" }
 platform-http = { version = "0.1.0", path = "../platform-http" }
+platform-internal-http = { path = "../platform-internal-http" }
 platform-obs = { version = "0.1.0", path = "../platform-obs" }
 platform-service-token = { path = "../platform-service-token" }
 platform-startup = { version = "0.1.0", path = "../platform-startup" }
