@@ -497,6 +497,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-entities"
+version = "0.1.0"
+dependencies = [
+ "domain-ruleset",
+ "domain-text",
+ "proptest",
+]
+
+[[package]]
 name = "domain-html"
 version = "0.1.0"
 dependencies = [

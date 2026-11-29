@@ -1,0 +1,13 @@
+//! Entity recognition for book-information lines, pure (planning: entities README): which field
+//! a `label: value` line names, who the people in a value are, and what date a text gives. All
+//! word lists come from lexicons of the ruleset and match whole tokens only.
+
+mod dates;
+mod labels;
+mod people;
+mod split;
+
+pub use dates::{Months, PartialDate, parse_date};
+pub use labels::{Field, InfoLine, Labels, Role, parse_info_line};
+pub use people::{Credit, NameLexicons, Person, Verdict, assess, credits};
+pub use split::split_list;
