@@ -13,7 +13,7 @@ use domain_entities::{
 };
 use domain_parse::ExtractRules;
 use domain_ruleset::Lexicon;
-use domain_structure::{TocEntry, TocRules};
+use domain_structure::{TocEntry, TocRules, TypeBRules};
 use domain_text::DisplayText;
 use uuid::Uuid;
 
@@ -55,6 +55,7 @@ fn others(i: usize, n: usize) -> DisplayText {
 
 fn rules(unnamed: &dyn Fn(usize, usize) -> DisplayText) -> Result<Rules<'_>, Failure> {
     Ok(Rules {
+        type_b: TypeBRules::default(),
         toc: TocRules {
             chapter_prefixes: vec!["/lessons/".to_owned()],
             cross_reference_prefixes: Vec::new(),

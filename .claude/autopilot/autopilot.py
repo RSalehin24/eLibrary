@@ -36,7 +36,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "elibrary-autopilot"
 UNIT = "elibrary-autopilot"
 AWAKE_UNIT = f"{UNIT}-awake.service"
-CTX_LIMIT = 85  # D-130 (was 75 in D-106): start a new session at 85 % context
+CTX_LIMIT = 85  # D-130/D-131: the EARLIEST context at which a new session may start (a floor, not a cap)
 WEEKLY_CAP = 99  # D-108: stop unattended work at 99 % of the weekly limit
 FIVE_HOUR_CAP = 100
 MAX_LAUNCHES_PER_HOUR = 4  # runaway guard
@@ -50,11 +50,15 @@ CMD_TIMEOUT = 60
 NEW_PROMPT = (
     "Autopilot step. Read .claude/autopilot/PROTOCOL.md and follow it: read planning/STATUS.md, "
     "do the next step, then the following ones one after another (D-130); do the handoff and "
-    "step-done only when the context hook says so (85%) or nothing unblocked is left."
+    "step-done only when the context is at 85% or more and the current step is finished (a step "
+    "may run past 85%), or nothing unblocked is left (D-131)."
 )
 RESUME_PROMPT = (
-    "Autopilot: this session was interrupted (usage limit or restart). Continue the current step "
-    "from where you stopped, following .claude/autopilot/PROTOCOL.md."
+    "Autopilot: this session was interrupted or went idle (usage limit, restart, ended turn). "
+    "Continue the current step from where you stopped; when it is finished, take the next "
+    "unblocked step of planning/STATUS.md in this same session. Follow "
+    ".claude/autopilot/PROTOCOL.md: hand off only at 85% context or more, at a step boundary "
+    "(D-131)."
 )
 
 
@@ -210,6 +214,13 @@ def transcript_tail(sid: str) -> tuple[bool, str]:
         elif row.get("type") == "user" and "<command-name>/exit" in str(content):
             exited = True
     return exited, said
+
+
+def below_floor(s: dict) -> bool:
+    """D-131: the session's last known context is below the 85 % floor, so its context is worth
+    keeping and a stuck or ended session is resumed instead of replaced."""
+    ctx = s.get("ctx")
+    return ctx is not None and ctx < CTX_LIMIT
 
 
 def note_stuck(sid: str, why: str) -> bool:
@@ -393,11 +404,12 @@ def other_sessions_text(sid: str, t: float) -> str:
 
 
 def handoff_msg(why: str) -> str:
-    return (f"Autopilot: {why}. Stop at the next safe point: record the exact resume point in "
-            "planning/STATUS.md, commit if the gates pass (no push), then run "
+    return (f"Autopilot: {why}. 85% is a floor, not a cap (D-131): keep working until the step "
+            "you are on is finished, even above 85%. Then, at that step boundary, record the exact "
+            "resume point in planning/STATUS.md, commit if the gates pass (no push), and run "
             "`python3 -I .claude/autopilot/autopilot.py step-done --note \"...\"` "
             "(add `--wip` if work stays uncommitted) and end your turn. The supervisor then "
-            "closes this session and starts a fresh one.")
+            "closes this session and starts a fresh one. Do not start a new step now.")
 
 
 def cmd_hook(_args) -> None:
@@ -429,8 +441,9 @@ def cmd_hook(_args) -> None:
                 if auto:
                     msgs.append(handoff_msg(f"context is at {ctx:.0f}% (limit {CTX_LIMIT}%)"))
                 else:
-                    msgs.append(f"Context is at {ctx:.0f}% (limit {CTX_LIMIT}%, D-112). Stop at the "
-                                "next safe point: record the exact resume point in planning/STATUS.md, "
+                    msgs.append(f"Context is at {ctx:.0f}% (floor {CTX_LIMIT}%, D-112, D-131). "
+                                "Finish the step you are on (going above is fine), then at the "
+                                "step boundary: record the exact resume point in planning/STATUS.md, "
                                 "commit if the gates pass, then run `python3 -I .claude/autopilot/"
                                 "autopilot.py handover --note \"...\"` (add `--wip` if work stays "
                                 "uncommitted), tell the owner what was handed over, and end your turn. "
@@ -456,7 +469,9 @@ def cmd_hook(_args) -> None:
             return
         if not data.get("stop_hook_active") and ctx is not None and ctx >= CTX_LIMIT:
             print(json.dumps({"decision": "block",
-                              "reason": handoff_msg(f"context is at {ctx:.0f}%; the step has no handoff yet")}))
+                              "reason": handoff_msg(f"context is at {ctx:.0f}%; if the step is "
+                                                    "unfinished, continue it first; the handoff "
+                                                    "is not recorded yet")}))
 
 
 def tree_ready(wip: bool) -> str:
@@ -557,6 +572,12 @@ def tick() -> None:
             if not note_stuck(sid, f"it was idle for {STUCK_AFTER // 60} minutes without step-done."):
                 pause("sessions got stuck three times within 6 hours; see the log")
                 return
+            if below_floor(s):
+                # D-131: the context is not full, so keep it: resume the same session.
+                log(f"session {sid[:8]} idle without step-done at {s.get('ctx'):.0f}% context; resuming it")
+                stop_session(cur)
+                launch(resume_sid=sid)
+                return
             log(f"session {sid[:8]} idle without step-done; starting a fresh one")
             stop_session(cur)
             set_current(None)
@@ -584,6 +605,10 @@ def tick() -> None:
             # D-129: closed without /exit (crash, usage limit, restart): carry on with a fresh one.
             if not note_stuck(sid, "it ended without step-done."):
                 pause("sessions ended without step-done three times within 6 hours; see the log")
+                return
+            if below_floor(s) and not other_sessions_in_project(sid, listing):
+                log(f"session {sid[:8]} ended without step-done at {s.get('ctx'):.0f}% context; resuming it")
+                launch(resume_sid=sid)
                 return
             log(f"session {sid[:8]} ended without step-done; starting a fresh one")
             set_current(None)

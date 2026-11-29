@@ -19,7 +19,7 @@ Plan documents (`open-decisions.md`) keep the same fields (question, options, re
 
 ## CONTINUOUS WORK — MANDATORY (owner standing instruction)
 
-When the owner says to keep working (for example "continue until I say otherwise", "I am going away"), Claude MUST keep working through the next steps in `planning/STATUS.md` without stopping midway, without asking "shall I continue?" and without ending the turn after a finished step. Pick the next unblocked step, finish it (gates, docs, STATUS, commit per D-113), and start the next one. Stop only when the owner says so, when every remaining step is blocked on an owner decision, or when the context handoff (75%) is due.
+When the owner says to keep working (for example "continue until I say otherwise", "I am going away"), Claude MUST keep working through the next steps in `planning/STATUS.md` without stopping midway, without asking "shall I continue?" and without ending the turn after a finished step. Pick the next unblocked step, finish it (gates, docs, STATUS, commit per D-113), and start the next one. Stop only when the owner says so, when every remaining step is blocked on an owner decision, or when the context handoff (85% or more, at a finished step, D-131) is due.
 
 A blocked decision never stops unblocked work: write it down (question, options, recommended option) in `planning/04-architecture/open-decisions.md`, carry on with other steps, and ask it with `AskUserQuestion` when nothing unblocked is left (the DECISION REQUESTS rule still applies: never assume an answer).
 
@@ -52,7 +52,7 @@ Precedence: the user's explicit instruction, then the nearest `AGENTS.md`/this f
 
 ## Autopilot (D-104 to D-118)
 - Sessions started by the supervisor follow `.claude/autopilot/PROTOCOL.md`: steps chained until the handoff at 85% context (D-130), handoff in `STATUS.md`, commit, then `autopilot.py step-done`.
-- At 85% context (hook message, D-130; the owner moved it from 75%), or when no unblocked step is left, do the handoff; between those, keep chaining committed steps in the same session. A fresh session continues the work. A manual session hands over with `autopilot.py handover` (D-112): the supervisor closes it once idle and starts a fresh autopilot session, so work goes on while the owner is away.
+- 85% context is a floor, not a cap (D-130, D-131): never hand off or start a new session below it; at 85% or more (hook message) finish the step you are on, even above 85%, then do the handoff at that step boundary, or earlier only when no unblocked step is left. Between those, keep chaining committed steps in the same session. A stuck or ended session below 85% is resumed, not replaced. A fresh session continues the work. A manual session hands over with `autopilot.py handover` (D-112): the supervisor closes it once idle and starts a fresh autopilot session, so work goes on while the owner is away.
 - One session per project at a time (D-117): a newer session is blocked while another runs in the project, and plain `claude` opens the running one. Subagents are fine. To switch, end the other session: `/exit` in it (also for background sessions opened with plain `claude` or the status-bar list, D-118) or `claude stop <id>`; stopping the autopilot session pauses autopilot.
 - Other running sessions show in the status line (`+2 sessions (1 needs input)`) and in the VS Code status-bar item "Claude: +N sessions"; clicking it opens a session in a VS Code terminal (D-116).
 - UI: design in Figma and get the owner's approval before writing UI code.

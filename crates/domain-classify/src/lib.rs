@@ -13,5 +13,5 @@ pub use back::{BackLexicons, classify_back};
 pub use dispose::{Context, Disposed, Fate, Params, Section, dispose};
 pub use labels::{BackGrammar, FrontGrammar, LABELS, Label};
 pub use place::{Placed, place_back, place_front};
-pub use rules::{Classified, Decision, Hints, Lexicons, classify_front};
+pub use rules::{Classified, Decision, Hints, Lexicons, classify_front, is_heading_like};
 pub use viterbi::{Decoded, Grammar, decode};

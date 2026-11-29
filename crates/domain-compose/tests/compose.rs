@@ -11,7 +11,7 @@ use domain_compose::{
 use domain_document::{Confidence, FrontKind, SourceRef};
 use domain_parse::ExtractRules;
 use domain_ruleset::Lexicon;
-use domain_structure::{TocEntry, TocRules};
+use domain_structure::{TocEntry, TocRules, TypeBRules};
 use domain_text::DisplayText;
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -28,6 +28,7 @@ fn others(index: usize, total: usize) -> DisplayText {
 
 fn rules(unnamed: &dyn Fn(usize, usize) -> DisplayText) -> Result<Rules<'_>, Failure> {
     Ok(Rules {
+        type_b: TypeBRules::default(),
         toc: TocRules {
             chapter_prefixes: vec!["/lessons/".to_owned()],
             cross_reference_prefixes: vec!["/books/".to_owned()],
@@ -247,9 +248,9 @@ fn pages_no_node_asked_for_are_listed_and_never_read() -> Result<(), Failure> {
 }
 
 #[test]
-fn a_contents_without_chapters_needs_another_path() -> Result<(), Failure> {
+fn a_contents_without_chapters_is_refused() -> Result<(), Failure> {
     let mut m = manifest(&PATHS, &[LeafState::Text; 3]);
-    m.toc.clear();
+    m.toc = toc(&["/books/other/"]);
     let unnamed: &dyn Fn(usize, usize) -> DisplayText = &others;
     let rules = rules(unnamed)?;
     let mut load = |_: &PageEntry| None;
@@ -333,5 +334,124 @@ fn a_locked_chapter_asks_for_a_locked_source_review() -> Result<(), Failure> {
     let locked = verdict.findings.iter().find(|f| f.code == "source.locked");
     assert_eq!(locked.map(|f| f.review), Some(ReviewKind::LockedSource));
     assert_eq!(locked.map(|f| f.subject.as_str()), Some("/lessons/b/"));
+    Ok(())
+}
+
+// Type B: no contents list, the landing page is the whole book.
+
+fn chapter_html(h: &str) -> String {
+    [
+        "<h2>",
+        h,
+        "</h2><p>প্রথম অনুচ্ছেদ ",
+        h,
+        "</p><p>দ্বিতীয় অনুচ্ছেদ ",
+        h,
+        "</p>",
+    ]
+    .concat()
+}
+
+fn single_page(chapters: &[&str]) -> String {
+    let body: String = chapters.iter().map(|h| chapter_html(h)).collect();
+    format!(
+        "<html><body><div class=\"entry-content\"><h1>বইয়ের নাম</h1><p>লেখক: লেখকের নাম</p>{body}<h2>লেখক পরিচিতি</h2><p>তিনি একজন লেখক ছিলেন।</p></div></body></html>"
+    )
+}
+
+fn single_manifest() -> Manifest {
+    let mut m = manifest(&[], &[]);
+    m.hints = Hints {
+        title: Some(DisplayText::new("বইয়ের নাম")),
+        author: Some(DisplayText::new("লেখকের নাম")),
+    };
+    m
+}
+
+fn run_single(m: &Manifest, page: &str) -> Result<Composed, Failure> {
+    let texts = BTreeMap::from([("/books/b/".to_owned(), page.to_owned())]);
+    run(m, &texts)
+}
+
+#[test]
+fn a_page_without_contents_is_cut_into_front_body_and_back() -> Result<(), Failure> {
+    let done = run_single(&single_manifest(), &single_page(&["১। শুরু", "২। শেষ"]))?;
+    assert_eq!(done.tree.body.len(), 2);
+    assert!(done.tree.body.iter().all(|n| n.own_blocks.len() == 3));
+    assert!(done.tree.body.iter().all(|n| !n.evidence.is_empty()));
+    assert!(
+        done.tree
+            .body
+            .iter()
+            .all(|n| matches!(n.source, SourceRef::Inferred { .. }))
+    );
+    let kinds: Vec<FrontKind> = done.tree.front.iter().map(|s| s.kind).collect();
+    assert!(kinds.contains(&FrontKind::BookInfo), "{kinds:?}");
+    assert_eq!(done.tree.back.len(), 1);
+    assert_eq!(done.completeness.expected, 1);
+    assert!(done.completeness.is_complete());
+    assert!(done.issues.is_empty(), "{:?}", done.issues);
+    Ok(())
+}
+
+#[test]
+fn a_single_page_composes_the_same_twice() -> Result<(), Failure> {
+    let page = single_page(&["১। শুরু", "২। শেষ"]);
+    let a = run_single(&single_manifest(), &page)?;
+    let b = run_single(&single_manifest(), &page)?;
+    assert_eq!(a.tree, b.tree);
+    Ok(())
+}
+
+#[test]
+fn chapters_out_of_order_are_ambiguous_not_corrected() -> Result<(), Failure> {
+    let unnamed: &dyn Fn(usize, usize) -> DisplayText = &others;
+    let rules = rules(unnamed)?;
+    let texts = BTreeMap::from([("/books/b/".to_owned(), single_page(&["২। শেষ", "১। শুরু"]))]);
+    let mut load = |e: &PageEntry| texts.get(&e.url_key).cloned();
+    let err = compose(&single_manifest(), &rules, &mut load).err();
+    assert!(matches!(err, Some(ComposeError::Ambiguous(_))), "{err:?}");
+    Ok(())
+}
+
+#[test]
+fn a_page_without_boundaries_is_one_flow_chapter() -> Result<(), Failure> {
+    let page = "<html><body><div class=\"entry-content\"><p>একটি লম্বা অনুচ্ছেদ যেখানে কোনো শিরোনাম নেই।</p><p>আরেকটি অনুচ্ছেদ।</p></div></body></html>";
+    let done = run_single(&single_manifest(), page)?;
+    assert_eq!(done.tree.body.len(), 1);
+    assert_eq!(
+        done.tree
+            .body
+            .iter()
+            .map(|n| n.own_blocks.len())
+            .sum::<usize>(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn a_page_without_contents_needs_a_title() -> Result<(), Failure> {
+    let mut m = single_manifest();
+    m.hints.title = None;
+    let unnamed: &dyn Fn(usize, usize) -> DisplayText = &others;
+    let rules = rules(unnamed)?;
+    let mut load = |_: &PageEntry| None;
+    assert_eq!(
+        compose(&m, &rules, &mut load).err(),
+        Some(ComposeError::NoTitle)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_empty_page_has_no_body() -> Result<(), Failure> {
+    let page = "<html><body><div class=\"entry-content\"></div></body></html>";
+    let unnamed: &dyn Fn(usize, usize) -> DisplayText = &others;
+    let rules = rules(unnamed)?;
+    let texts = BTreeMap::from([("/books/b/".to_owned(), page.to_owned())]);
+    let mut load = |e: &PageEntry| texts.get(&e.url_key).cloned();
+    let err = compose(&single_manifest(), &rules, &mut load).err();
+    assert_eq!(err, Some(ComposeError::NoBody));
     Ok(())
 }

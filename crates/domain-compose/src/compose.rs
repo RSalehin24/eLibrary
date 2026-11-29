@@ -12,11 +12,15 @@ use domain_document::{
     Node, Page, PageRef, ReasonCode, SectionTree, SourceRef, TocPolicy, TreeIssue,
 };
 use domain_parse::{ExtractError, ExtractRules, ParseError, extract, parse};
-use domain_structure::{Excluded, PageBody, TocRules, attach, build_type_a};
+use domain_structure::{
+    Ambiguity, Excluded, PageBody, TocRules, TypeB, TypeBInput, TypeBRules, attach, build_type_a,
+    build_type_b,
+};
 use domain_text::DisplayText;
 
 use crate::manifest::{LeafState, Manifest, PageEntry};
 use crate::regions::split;
+use crate::single::split_single;
 
 /// Reads a cached page body by its manifest entry; `None` when the file is gone.
 pub type Loader<'a> = dyn FnMut(&PageEntry) -> Option<String> + 'a;
@@ -24,6 +28,8 @@ pub type Loader<'a> = dyn FnMut(&PageEntry) -> Option<String> + 'a;
 /// What the ruleset and the adapter give the composer.
 pub struct Rules<'a> {
     pub toc: TocRules,
+    /// Boundary inference for a source with no contents list.
+    pub type_b: TypeBRules,
     pub extract: ExtractRules,
     pub front: Lexicons,
     pub back: BackLexicons,
@@ -93,9 +99,18 @@ pub enum Region {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ComposeError {
-    /// The contents has no chapter; a source like that needs the Type B path.
+    /// The contents lists entries but none is a chapter.
     #[error("the source contents has no chapter")]
     NoContents,
+    /// A source with no contents list has no book title to name its chapter after.
+    #[error("the source gives no title")]
+    NoTitle,
+    /// A source with no contents list has no body text on its page.
+    #[error("the page has no body")]
+    NoBody,
+    /// The inferred chapter boundaries are inconsistent; review decides (INV-ING-017).
+    #[error("the inferred structure is ambiguous")]
+    Ambiguous(Ambiguity),
     #[error("the landing page cannot be read")]
     LandingUnavailable(ReadFailure),
     /// The region cannot be labelled (no legal sequence), or the labels do not fit the blocks.
@@ -380,16 +395,21 @@ fn regions(
     ))
 }
 
-/// Composes one book from its manifest.
+/// Composes one book from its manifest: a source with a contents list is Type A, one with an
+/// empty list is Type B (its landing page is the whole book).
 ///
 /// # Errors
 /// [`ComposeError`] when the contents has no chapter, the landing page cannot be read, a region
-/// cannot be labelled, or a block is lost (a bug, reported rather than passed).
+/// cannot be labelled, the inferred structure is ambiguous, or a block is lost (a bug, reported
+/// rather than passed).
 pub fn compose(
     manifest: &Manifest,
     rules: &Rules<'_>,
     load: &mut Loader<'_>,
 ) -> Result<Composed, ComposeError> {
+    if manifest.toc.is_empty() {
+        return compose_single(manifest, rules, load);
+    }
     let built = build_type_a(manifest.book, &manifest.toc, &rules.toc);
     let mut tree = built.tree;
     if tree.body.is_empty() {
@@ -417,6 +437,75 @@ pub fn compose(
         issues,
         ledger,
     })
+}
+
+/// The body's chapters, inferred from the blocks; an inconsistent set is returned for review.
+fn infer_body(
+    manifest: &Manifest,
+    rules: &Rules<'_>,
+    body: &[Block],
+) -> Result<SectionTree, ComposeError> {
+    let title = manifest.hints.title.clone().ok_or(ComposeError::NoTitle)?;
+    if body.is_empty() {
+        return Err(ComposeError::NoBody);
+    }
+    let input = TypeBInput {
+        book: manifest.book,
+        title: &title,
+        blocks: body,
+    };
+    match build_type_b(&input, &rules.type_b) {
+        TypeB::Tree(tree) => Ok(tree),
+        TypeB::Ambiguous(found) => Err(ComposeError::Ambiguous(found)),
+    }
+}
+
+/// Type B: the landing page alone, cut into front, body and back, the body's chapters inferred.
+fn compose_single(
+    manifest: &Manifest,
+    rules: &Rules<'_>,
+    load: &mut Loader<'_>,
+) -> Result<Composed, ComposeError> {
+    if manifest.hints.title.is_none() {
+        return Err(ComposeError::NoTitle);
+    }
+    let landing = read_landing(&manifest.landing, &rules.extract, load)?;
+    let cut = split_single(
+        &landing.blocks,
+        (&rules.front, &rules.back),
+        (&manifest.hints, &rules.type_b.boundary),
+    );
+    let mut tree = infer_body(manifest, rules, &cut.body)?;
+    let front = front_of(&cut.front, manifest, rules)?;
+    let back = back_of(&cut.back, manifest, rules)?;
+    tree.front = front.items;
+    tree.back = back.items;
+    tree.toc = TocPolicy::FromTree;
+    let pages = vec![landing];
+    let drops = front.drops.into_iter().chain(back.drops).collect();
+    let ledger = account(&tree, &pages, drops)?;
+    Ok(single_result(manifest, (tree, pages), ledger))
+}
+
+fn single_result(
+    manifest: &Manifest,
+    (tree, pages): (SectionTree, Vec<Page>),
+    ledger: Ledger,
+) -> Composed {
+    let issues = tree.validate().into_iter().map(Issue::Tree).collect();
+    Composed {
+        tree,
+        blocks: block_map(pages),
+        excluded: Vec::new(),
+        unused_pages: manifest.pages.iter().map(|p| p.url_key.clone()).collect(),
+        completeness: Completeness {
+            expected: 1,
+            fetched: 1,
+            ..Completeness::default()
+        },
+        issues,
+        ledger,
+    }
 }
 
 fn block_map(pages: Vec<Page>) -> BTreeMap<BlockId, Block> {

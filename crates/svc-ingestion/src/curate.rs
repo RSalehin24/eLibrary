@@ -15,7 +15,7 @@ use domain_classify::{BackLexicons, Lexicons, Params};
 use domain_compose::{ComposeError, Rules, Status, compose, facts_of, validate};
 use domain_document::Confidence;
 use domain_parse::ExtractRules;
-use domain_structure::TocRules;
+use domain_structure::{TocRules, TypeBRules};
 use domain_text::DisplayText;
 use platform_time::Clock;
 use sqlx::PgPool;
@@ -92,6 +92,7 @@ fn rules_for<'a>(
     let entities = ruleset.entity_rules().map_err(|_| "ruleset_invalid")?;
     let sure = Confidence::new(1.0).ok_or("internal_error")?;
     let rules = Rules {
+        type_b: TypeBRules::default(),
         toc: TocRules {
             chapter_prefixes: vec!["/lessons/".to_owned(), "/topic/".to_owned()],
             cross_reference_prefixes: vec!["/books/".to_owned()],
@@ -112,6 +113,9 @@ fn rules_for<'a>(
 fn compose_code(error: &ComposeError) -> &'static str {
     match error {
         ComposeError::NoContents => "no_contents",
+        ComposeError::NoTitle => "no_title",
+        ComposeError::NoBody => "no_body",
+        ComposeError::Ambiguous(_) => "ambiguous_structure",
         ComposeError::LandingUnavailable(_) => "landing_unavailable",
         ComposeError::Classify(_) => "classify_failed",
         ComposeError::Ledger(_) | ComposeError::Conservation(_) => "conservation_failed",

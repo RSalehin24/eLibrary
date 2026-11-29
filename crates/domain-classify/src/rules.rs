@@ -51,7 +51,8 @@ const KEY_SEPARATORS: [char; 4] = [':', 'ঃ', '–', '—'];
 
 pub(crate) type Fired = Vec<(Label, i64, &'static str)>;
 
-pub(crate) fn is_heading_like(block: &Block) -> bool {
+#[must_use]
+pub fn is_heading_like(block: &Block) -> bool {
     block.marks.has(Mark::StrongOnly) || matches!(block.kind, BlockKind::Heading { .. })
 }
 
