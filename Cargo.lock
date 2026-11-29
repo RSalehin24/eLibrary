@@ -2214,6 +2214,7 @@ name = "svc-reader"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "contracts-http",
  "domain-html",
  "platform-config",
  "platform-http",
@@ -2231,6 +2232,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tower",
  "tracing",
  "unicode-normalization",
  "uuid",

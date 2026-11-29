@@ -266,6 +266,8 @@ services:
       ELIBRARY_UPSTREAM_CATALOG: http://catalog:8080
       ELIBRARY_SERVICE_TOKEN_KEY_FILE: /run/secrets/service_token_key_reader
       ELIBRARY_READER_PACKAGE_ROOT: /data/reading/packages
+      ELIBRARY_UPSTREAM_IDENTITY: http://identity:8080
+      ELIBRARY_SERVICE_CALLERS: gateway:1:/run/secrets/service_token_key_gateway
     # why: a build holds the EPUB, its expanded sections and the package at once (50 MiB EPUB cap).
     mem_limit: 768m
     volumes:
@@ -273,6 +275,7 @@ services:
     secrets:
       - reader_db_password
       - service_token_key_reader
+      - service_token_key_gateway
     depends_on:
       reader-migrate:
         condition: service_completed_successfully

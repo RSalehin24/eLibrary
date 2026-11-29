@@ -1,5 +1,5 @@
 //! Reader service: reading copies built from published EPUBs, and what a reader keeps of a book.
-//! This stage: the copy tables and the catalog event pull that queues builds and withdraws copies.
+//! This stage: the catalog event pull, the copy build, and the first signed-in route.
 
 use sqlx::migrate::Migrator;
 
@@ -15,17 +15,20 @@ pub(crate) mod epub_xml;
 pub mod epub_zip;
 pub mod events;
 pub mod hash;
+pub mod identity_link;
 pub mod links;
 mod make;
 mod markup;
 pub mod package;
 pub mod package_store;
 mod ready;
+mod reply;
 pub mod resources;
 pub mod retry;
 pub mod runner;
 pub mod section_id;
 pub mod sections;
+pub mod signed_in;
 pub mod text_layer;
 mod xhtml;
 
