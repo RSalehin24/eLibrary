@@ -456,6 +456,7 @@ dependencies = [
  "domain-structure",
  "domain-text",
  "uuid",
+ "zip",
 ]
 
 [[package]]

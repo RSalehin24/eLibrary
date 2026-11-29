@@ -4,6 +4,8 @@
 //! (INV-ING-015).
 
 mod nav;
+mod package;
 mod xml;
 
 pub use nav::{NavMeta, nav_xhtml, ncx, page_href};
+pub use package::{MAX_FILES, PackageError, PackageFile, write_package};

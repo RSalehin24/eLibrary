@@ -13,6 +13,7 @@ workspace = true
 contracts-ids = { path = "../contracts-ids" }
 domain-structure = { path = "../domain-structure" }
 domain-text = { path = "../domain-text" }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 domain-document = { path = "../domain-document" }
