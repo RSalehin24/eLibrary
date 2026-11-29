@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::reply::Failure;
+use crate::request_post::create_route;
 use crate::request_reads::{list_route, one_route};
 
 const GATEWAY: &str = "gateway";
@@ -28,12 +29,17 @@ pub struct SignedIn {
     pub verifier: Verifier,
     pub clock: Box<dyn Clock + Send + Sync>,
     pub identity: IdentityLink,
+    /// The hosts a source address may name; none means no address is accepted.
+    pub source_hosts: Vec<String>,
 }
 
 /// The routes under `/api/ingestion`, ready to merge into the service router.
 pub fn routes(signed: SignedIn) -> Router {
     Router::new()
-        .route("/api/ingestion/requests", get(list_route))
+        .route(
+            "/api/ingestion/requests",
+            get(list_route).post(create_route),
+        )
         .route("/api/ingestion/requests/{id}", get(one_route))
         .with_state(Arc::new(signed))
 }

@@ -24,7 +24,7 @@ domain-text = { path = "../domain-text" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
-uuid = { version = "1.29.3", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["serde", "v7"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 platform-config = { path = "../platform-config" }
 platform-internal-http = { path = "../platform-internal-http" }

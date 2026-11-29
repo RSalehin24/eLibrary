@@ -10,12 +10,16 @@ use platform_service_token::{
 type BuildError = Box<dyn std::error::Error + Send + Sync>;
 
 const IDENTITY_KEY: &str = "ELIBRARY_UPSTREAM_IDENTITY";
+const SOURCE_HOSTS_KEY: &str = "ELIBRARY_SOURCE_HOSTS";
 
 /// What the signed-in routes need besides the database.
 pub struct ApiConfig {
     pub identity_base: String,
     pub verifier: Verifier,
     pub issuer: TokenIssuer,
+    /// Hosts a request's source address may name (`ELIBRARY_SOURCE_HOSTS`, comma separated,
+    /// compared in lower case). None configured means no address is accepted.
+    pub source_hosts: Vec<String>,
 }
 
 impl ApiConfig {
@@ -36,6 +40,7 @@ impl ApiConfig {
             identity_base,
             verifier: peer_verifier(source)?,
             issuer,
+            source_hosts: source_hosts(source),
         })
     }
 }
@@ -50,6 +55,15 @@ fn peer_verifier(source: &impl ConfigSource) -> Result<Verifier, BuildError> {
         ring = ring.with(owner, SigningKey::from_hex(peer.secret.expose())?);
     }
     Ok(Verifier::new(ServiceName::parse("ingestion")?, ring))
+}
+
+/// The allowed source hosts: trimmed, lower-cased, empty entries dropped.
+fn source_hosts(source: &impl ConfigSource) -> Vec<String> {
+    let list = source.get(SOURCE_HOSTS_KEY).unwrap_or_default();
+    list.split(',')
+        .map(|host| host.trim().to_lowercase())
+        .filter(|host| !host.is_empty())
+        .collect()
 }
 
 /// A required `http://` base URL without a trailing slash.
@@ -70,6 +84,16 @@ mod tests {
     use platform_config::MapSource;
 
     use super::*;
+
+    #[test]
+    fn source_hosts_are_trimmed_lower_cased_and_may_be_none() {
+        let with = |value: &str| MapSource::default().with(SOURCE_HOSTS_KEY, value);
+        assert_eq!(
+            source_hosts(&with(" Books.Example , other.example,, ")),
+            vec!["books.example".to_owned(), "other.example".to_owned()]
+        );
+        assert_eq!(source_hosts(&MapSource::default()).len(), 0);
+    }
 
     #[test]
     fn the_identity_url_is_plain_http_without_a_trailing_slash() {

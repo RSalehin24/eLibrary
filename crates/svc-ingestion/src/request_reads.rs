@@ -204,6 +204,11 @@ pub(crate) async fn list_route(
     Ok(private_json(StatusCode::OK, &RequestPage { items, next }))
 }
 
+/// One request by id.
+pub(crate) async fn load(pool: &PgPool, id: Uuid) -> Result<Option<RequestView>, sqlx::Error> {
+    sqlx::query_as(ONE).bind(id).fetch_optional(pool).await
+}
+
 /// `GET /api/ingestion/requests/{id}`: one request, or `not_found`.
 pub(crate) async fn one_route(
     State(signed): State<Arc<SignedIn>>,
@@ -211,11 +216,8 @@ pub(crate) async fn one_route(
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     operator(&headers, &signed).await?;
-    let found: Option<RequestView> = sqlx::query_as(ONE)
-        .bind(id)
-        .fetch_optional(&signed.pool)
-        .await?;
-    found
+    load(&signed.pool, id)
+        .await?
         .map(|view| private_json(StatusCode::OK, &view))
         .ok_or(Failure::NotFound)
 }

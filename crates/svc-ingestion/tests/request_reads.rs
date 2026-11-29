@@ -1,109 +1,18 @@
 //! `GET /api/ingestion/requests` and `/{id}` through the router against a real Postgres and a
 //! stub identity on a real socket: ignored in a plain `cargo test`; run by gate Q4.
 
-use std::time::Duration;
+mod common;
 
 use axum::Router;
-use axum::body::Body;
-use axum::extract::State;
-use axum::http::header::AUTHORIZATION;
-use axum::http::{Request, StatusCode};
-use axum::response::IntoResponse;
-use axum::routing::post;
-use platform_internal_http::Caller;
-use platform_service_token::{
-    IssueRequest, KeyId, KeyOwner, KeyRing, ServiceName, SigningKey, TokenIssuer, Verifier,
-};
+use axum::http::StatusCode;
+use common::{Failure, get, stub_identity, world};
 use platform_testkit::TestDatabase;
-use platform_time::{Clock, Instant, SystemClock};
+use platform_time::Instant;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use svc_ingestion::MIGRATIONS;
-use svc_ingestion::identity_link::IdentityLink;
 use svc_ingestion::requests::{NewRequest, Source, create};
-use svc_ingestion::signed_in::{SignedIn, routes};
-use tower::ServiceExt;
 use uuid::Uuid;
-
-type Failure = Box<dyn std::error::Error>;
-
-const USER: &str = "00000000-0000-7000-8000-0000000000a1";
-
-fn key() -> Result<SigningKey, Failure> {
-    Ok(SigningKey::new(vec![7; 32])?)
-}
-
-async fn check(State(answer): State<(StatusCode, Value)>) -> axum::response::Response {
-    (answer.0, axum::Json(answer.1)).into_response()
-}
-
-async fn stub_identity(answer: (StatusCode, Value)) -> Result<String, Failure> {
-    let app = Router::new()
-        .route("/internal/check", post(check))
-        .with_state(answer);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", listener.local_addr()?);
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok(base)
-}
-
-fn world(pool: PgPool, base: String) -> Result<Router, Failure> {
-    let owner = KeyOwner {
-        service: ServiceName::parse("gateway")?,
-        id: KeyId(1),
-    };
-    let ring = KeyRing::default().with(owner, key()?);
-    let issuer = TokenIssuer::new(ServiceName::parse("ingestion")?, KeyId(1), key()?);
-    Ok(routes(SignedIn {
-        pool,
-        verifier: Verifier::new(ServiceName::parse("ingestion")?, ring),
-        clock: Box::new(SystemClock),
-        identity: IdentityLink {
-            caller: Caller::new(issuer),
-            base,
-        },
-    }))
-}
-
-fn token() -> Result<String, Failure> {
-    let issuer = TokenIssuer::new(ServiceName::parse("gateway")?, KeyId(1), key()?);
-    let callee = ServiceName::parse("ingestion")?;
-    let token = issuer
-        .issue(IssueRequest {
-            callee: &callee,
-            now: SystemClock.now(),
-            lifetime: Duration::from_secs(30),
-        })
-        .ok_or("no token")?;
-    Ok(token.as_str().to_owned())
-}
-
-struct Answered {
-    status: StatusCode,
-    json: Value,
-}
-
-impl Answered {
-    fn code(&self) -> Option<&str> {
-        self.json.pointer("/error/code").and_then(Value::as_str)
-    }
-}
-
-async fn get(app: &Router, path: &str, signed_in: bool) -> Result<Answered, Failure> {
-    let mut request = Request::builder().method("GET").uri(path);
-    if signed_in {
-        request = request
-            .header(AUTHORIZATION, format!("Service {}", token()?))
-            .header("x-user-id", USER);
-    }
-    let response = app.clone().oneshot(request.body(Body::empty())?).await?;
-    let (parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, 1 << 20).await?;
-    Ok(Answered {
-        status: parts.status,
-        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    })
-}
 
 fn allow() -> (StatusCode, Value) {
     (StatusCode::OK, json!({"decision": "allow"}))
@@ -134,7 +43,7 @@ async fn make(pool: &PgPool, n: u128, url: &str) -> Result<(), Failure> {
 }
 
 async fn app_with(pool: &PgPool, answer: (StatusCode, Value)) -> Result<Router, Failure> {
-    world(pool.clone(), stub_identity(answer).await?)
+    world(pool.clone(), stub_identity(answer).await?, Vec::new())
 }
 
 fn ids(page: &Value) -> Vec<String> {

@@ -27,6 +27,7 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
             caller: Caller::new(config.issuer),
             base: config.identity_base,
         },
+        source_hosts: config.source_hosts,
     }))
 }
 

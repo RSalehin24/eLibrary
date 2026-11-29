@@ -6,6 +6,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use contracts_http::{CommonErrorCode, ErrorBody, ErrorEnvelope};
 use serde::Serialize;
+use uuid::Uuid;
 
 const PEER_RETRY_SECONDS: u64 = 5;
 
@@ -23,6 +24,12 @@ pub(crate) enum Failure {
     Forbidden,
     /// Identity did not answer; nothing is allowed on error.
     PeerUnavailable,
+    /// Another active request exists for the source; its id helps the operator.
+    Conflict(Option<Uuid>),
+    /// The `Idempotency-Key` was used for another source.
+    IdempotencyConflict,
+    /// The database that holds the queue did not answer.
+    QueueUnavailable,
     Internal,
 }
 
@@ -48,6 +55,17 @@ impl IntoResponse for Failure {
                 RETRY,
                 Some(PEER_RETRY_SECONDS),
             ),
+            Self::Conflict(existing) => conflict(existing),
+            Self::IdempotencyConflict => common(
+                CommonErrorCode::IdempotencyConflict,
+                "This key was used for a different request.",
+                None,
+            ),
+            Self::QueueUnavailable => common(
+                CommonErrorCode::QueueUnavailable,
+                RETRY,
+                Some(PEER_RETRY_SECONDS),
+            ),
             Self::NotFound => common(CommonErrorCode::NotFound, NO_REQUEST, None),
             Self::Invalid(field) => invalid(field),
             Self::Unauthenticated => common(CommonErrorCode::Unauthenticated, SIGN_IN, None),
@@ -56,6 +74,21 @@ impl IntoResponse for Failure {
             Self::Internal => common(CommonErrorCode::InternalError, BROKEN, None),
         }
     }
+}
+
+fn conflict(existing: Option<Uuid>) -> Response {
+    let code = CommonErrorCode::Conflict;
+    let body = ErrorEnvelope {
+        error: ErrorBody {
+            code: code.as_str().to_owned(),
+            message: "A request for this source is already active.".to_owned(),
+            request_id: String::new(),
+            details: existing.map(|id| serde_json::json!({ "request_id": id })),
+        },
+    };
+    let status =
+        StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    private_json(status, &body)
 }
 
 fn invalid(field: &str) -> Response {
