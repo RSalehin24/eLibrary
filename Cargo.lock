@@ -487,6 +487,7 @@ dependencies = [
  "contracts-ids",
  "domain-document",
  "domain-text",
+ "proptest",
  "sha1",
  "uuid",
 ]

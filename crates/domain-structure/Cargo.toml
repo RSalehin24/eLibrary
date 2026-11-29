@@ -15,3 +15,6 @@ domain-document = { path = "../domain-document" }
 domain-text = { path = "../domain-text" }
 sha1 = "0.11.0"
 uuid = "1.29.3"
+
+[dev-dependencies]
+proptest = "1.12.0"
