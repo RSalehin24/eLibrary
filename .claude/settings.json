@@ -10,7 +10,50 @@
       "Bash(ls:*)",
       "Bash(wc:*)",
       "Bash(rg:*)",
-      "Bash(grep:*)"
+      "Bash(grep:*)",
+      "Read",
+      "Edit",
+      "Bash(cargo:*)",
+      "Bash(rustup:*)",
+      "Bash(rustc:*)",
+      "Bash(timeout:*)",
+      "Bash(ulimit:*)",
+      "Bash(python3:*)",
+      "Bash(python3 -I:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(node:*)",
+      "Bash(docker compose:*)",
+      "Bash(docker ps:*)",
+      "Bash(docker logs:*)",
+      "Bash(docker build:*)",
+      "Bash(bash deploy/scripts/*)",
+      "Bash(sh deploy/scripts/*)",
+      "Bash(git add:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(git stash:*)",
+      "Bash(git restore:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(find:*)",
+      "Bash(sed:*)",
+      "Bash(sort:*)",
+      "Bash(mkdir:*)",
+      "Bash(cp:*)",
+      "Bash(mv:*)",
+      "Bash(touch:*)",
+      "Bash(chmod:*)",
+      "Bash(sha256sum:*)",
+      "Bash(jq:*)",
+      "WebSearch",
+      "WebFetch",
+      "Bash(git commit:*)",
+      "Bash(git merge --ff-only:*)",
+      "Bash(git worktree:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(python3 -I .claude/autopilot/autopilot.py:*)"
     ],
     "deny": [
       "Read(./.env)",
@@ -25,7 +68,8 @@
     ]
   },
   "worktree": {
-    "baseRef": "head"
+    "baseRef": "head",
+    "bgIsolation": "none"
   },
   "env": {
     "BASH_DEFAULT_TIMEOUT_MS": "120000",
@@ -41,27 +85,39 @@
       {
         "matcher": "Edit|Write",
         "hooks": [
-          { "type": "command", "command": ".claude/hooks/check-plan.sh" }
+          {
+            "type": "command",
+            "command": ".claude/hooks/check-plan.sh"
+          }
         ]
       },
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook"
+          }
         ]
       }
     ],
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook"
+          }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook"
+          }
         ]
       }
     ],
@@ -69,7 +125,10 @@
       {
         "matcher": "rate_limit",
         "hooks": [
-          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook" }
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/autopilot/autopilot.py\" hook"
+          }
         ]
       }
     ]

@@ -13,6 +13,8 @@ Whenever a decision, approval, confirmation, or choice is needed from the user (
 5. **Never proceed on an unanswered decision** and never assume the answer; if the user's reply is "Other", follow it exactly.
 6. After the answer, record it in `planning/DECISIONS.md` the same day (and remove it from `planning/04-architecture/open-decisions.md`).
 
+Permission and settings changes (`.claude/settings*.json`, allow or deny rules, permission modes) are decisions too: ask first with `AskUserQuestion`, then make the change yourself once approved. Never answer a blocked action by telling the owner to run a script or command (owner standing instruction, 2026-11-29).
+
 Plan documents (`open-decisions.md`) keep the same fields (question, options, recommendation) as the written record, but the *interaction* always happens through the tool. This rule outranks convenience and brevity. If the tool is unavailable, state the question, the options and the recommended option explicitly in text and wait for the reply.
 
 ## CONTINUOUS WORK — MANDATORY (owner standing instruction)
