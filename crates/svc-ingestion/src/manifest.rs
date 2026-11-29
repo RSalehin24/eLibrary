@@ -145,3 +145,44 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, ManifestError> {
         hints,
     })
 }
+
+fn state_name(state: LeafState) -> &'static str {
+    match state {
+        LeafState::Text => "text",
+        LeafState::EmptyAtSource => "empty_at_source",
+        LeafState::Locked => "locked",
+        LeafState::Unreachable => "unreachable",
+    }
+}
+
+fn page_json(page: &PageEntry) -> Value {
+    serde_json::json!({
+        "url_key": page.url_key,
+        "sha256": page.sha256,
+        "state": state_name(page.state),
+    })
+}
+
+fn toc_json(entry: &TocEntry) -> Value {
+    serde_json::json!({
+        "path": entry.path,
+        "title": entry.title.as_str(),
+        "depth": entry.depth,
+    })
+}
+
+/// Writes a manifest as the bytes [`parse`] reads: version 1, object keys in sorted order, so the
+/// same manifest always gives the same file.
+#[must_use]
+pub fn render(manifest: &Manifest) -> Vec<u8> {
+    let hint = |text: &Option<DisplayText>| text.as_ref().map(|t| t.as_str().to_owned());
+    let root = serde_json::json!({
+        "version": VERSION,
+        "book": manifest.book.as_uuid().to_string(),
+        "landing": page_json(&manifest.landing),
+        "toc": manifest.toc.iter().map(toc_json).collect::<Vec<_>>(),
+        "pages": manifest.pages.iter().map(page_json).collect::<Vec<_>>(),
+        "hints": {"title": hint(&manifest.hints.title), "author": hint(&manifest.hints.author)},
+    });
+    serde_json::to_vec(&root).unwrap_or_default()
+}
