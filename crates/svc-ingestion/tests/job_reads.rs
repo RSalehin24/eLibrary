@@ -289,3 +289,37 @@ async fn the_audit_list_refuses_bad_filters() -> Result<(), Failure> {
     ];
     refused(&app, &bad).await
 }
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn the_summary_counts_requests_the_queue_and_the_backlog() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    make_many(&pool, 3).await?;
+    sqlx::query("update jobs set run_after = now() - interval '1 hour'")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "update requests set status = 'needs_review', outcome = 'needs_review' where id = $1",
+    )
+    .bind(id(3))
+    .execute(&pool)
+    .await?;
+    let app = app(&pool).await?;
+    let shown = get(&app, "/api/ingestion/console/summary", true).await?;
+    assert_eq!(shown.status, StatusCode::OK);
+    let body = &shown.json;
+    assert_eq!(body.pointer("/requests/queued"), Some(&json!(2)));
+    assert_eq!(body.pointer("/requests/needs_review"), Some(&json!(1)));
+    assert_eq!(body.pointer("/requests/failed"), Some(&json!(0)));
+    assert_eq!(body.get("review_backlog"), Some(&json!(1)));
+    assert_eq!(body.pointer("/queue/queued"), Some(&json!(3)));
+    assert_eq!(body.pointer("/queue/due"), Some(&json!(3)), "{body}");
+    assert_eq!(body.pointer("/queue/running"), Some(&json!(0)));
+    assert!(
+        body.pointer("/queue/oldest_due_age_seconds")
+            .and_then(Value::as_i64)
+            > Some(0)
+    );
+    assert!(body.get("snapshot_version").and_then(Value::as_i64) > Some(0));
+    Ok(())
+}

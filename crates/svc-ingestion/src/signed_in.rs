@@ -13,6 +13,7 @@ use platform_time::Clock;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::console::summary_route;
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::job_actions::{cancel_route, retry_route};
 use crate::job_reads::{attempts_route, audit_route, job_route, jobs_route, request_log_route};
@@ -45,6 +46,7 @@ pub fn routes(signed: SignedIn) -> Router {
         )
         .route("/api/ingestion/requests/{id}", get(one_route))
         .route("/api/ingestion/requests/{id}/log", get(request_log_route))
+        .route("/api/ingestion/console/summary", get(summary_route))
         .route("/api/ingestion/jobs", get(jobs_route))
         .route("/api/ingestion/jobs/{id}", get(job_route))
         .route("/api/ingestion/jobs/{id}/attempts", get(attempts_route))
