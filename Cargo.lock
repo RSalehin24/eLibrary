@@ -2258,8 +2258,13 @@ dependencies = [
  "platform-http",
  "platform-obs",
  "platform-startup",
+ "platform-testkit",
+ "platform-time",
+ "serde_json",
  "sqlx",
+ "thiserror",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -5,3 +5,6 @@ use sqlx::migrate::Migrator;
 
 /// The `ingestion` database schema, embedded; applied only by the `migrate` one-shot.
 pub static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
+
+pub mod queue;
+pub mod retry;
