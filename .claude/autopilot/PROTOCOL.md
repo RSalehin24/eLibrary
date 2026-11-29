@@ -24,3 +24,9 @@ When a hook reports that context has reached 75% (D-106) or the weekly limit has
 ## Usage limits
 
 The built-in "continue automatically at usage limit" resumes this session when a limit resets within 24 hours. For a longer wait, such as the weekly limit, the supervisor resumes the same session after the reset. Do not try to work around a limit.
+
+## When you are blocked (D-129)
+
+- Nobody answers questions while the owner is away: a background session that ends its turn on a question is replaced after 15 minutes. If a decision is needed, write it in `planning/04-architecture/open-decisions.md` (question, options, recommended option), commit it, and take the next unblocked step of `STATUS.md` instead of stopping.
+- Never create or enter a git worktree (`git worktree add`, `EnterWorktree`, `isolation: worktree`): a worktree session cannot touch the main checkout, cannot run `step-done`, and does not see the git-ignored `.claude/settings.local.json`. If the harness reports "This session is isolated in the worktree ...", stop work, say so in `STATUS.md` and end the turn without `step-done`; the supervisor starts a fresh session.
+- A denied command is not a puzzle to get around: do something else useful, or record what was denied in `STATUS.md` ("Seen but not done") for the owner.

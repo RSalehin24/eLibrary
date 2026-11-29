@@ -43,6 +43,8 @@ MAX_LAUNCHES_PER_HOUR = 4  # runaway guard
 TICK_MINUTES = 15
 ACTIVE_GRACE = 20 * 60  # D-128: stay awake this long after the last hook of any session
 TOUCH_EVERY = 60  # at most one activity write per minute
+STUCK_AFTER = 15 * 60  # D-129: a session idle this long without step-done is stuck
+MAX_STUCK_PER_6H = 3  # D-129: then pause instead of looping
 CMD_TIMEOUT = 60
 
 NEW_PROMPT = (
@@ -186,6 +188,50 @@ def stop_session(cur: dict) -> None:
     log(f"stopped session {short}")
 
 
+def transcript_tail(sid: str) -> tuple[bool, str]:
+    """D-129: whether the owner ended the session with /exit after its last answer, and what the
+    session last said (what it was stuck on)."""
+    path = next(iter((Path.home() / ".claude" / "projects").glob(f"*/{sid}.jsonl")), None)
+    if not path:
+        return False, ""
+    exited, said = False, ""
+    for line in path.read_text(errors="replace").splitlines()[-300:]:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        message = row.get("message") if isinstance(row.get("message"), dict) else {}
+        content = message.get("content")
+        if row.get("type") == "assistant" and isinstance(content, list):
+            texts = [b.get("text", "") for b in content if b.get("type") == "text"]
+            if texts:
+                exited, said = False, " ".join(texts)[:700]
+        elif row.get("type") == "user" and "<command-name>/exit" in str(content):
+            exited = True
+    return exited, said
+
+
+def note_stuck(sid: str, why: str) -> bool:
+    """D-129: remember what a stuck session was doing for the next one; False after too many."""
+    _, said = transcript_tail(sid)
+    state = read_json(STATE / "stuck.json", {"events": []})
+    events = [x for x in state.get("events", []) if now() - x < 6 * 3600] + [now()]
+    write_json(STATE / "stuck.json", {"events": events, "note": f"{why} Its last words: {said}",
+                                      "at": now()})
+    return len(events) <= MAX_STUCK_PER_6H
+
+
+def take_stuck_note() -> str:
+    state = read_json(STATE / "stuck.json", {})
+    note = state.pop("note", "") if now() - state.get("at", 0) < 7200 else ""
+    write_json(STATE / "stuck.json", state)
+    if not note:
+        return ""
+    return (" The previous session got stuck: " + note + " Do not repeat what blocked it. If something "
+            "needs the owner, write the question in planning/04-architecture/open-decisions.md and "
+            "continue with another unblocked step.")
+
+
 def own_scope(n: int) -> list[str]:
     """D-122: under the timer's one-shot service, `claude --bg` may start the background daemon inside
     the service's control group, and systemd kills it when the tick ends (session 206001e1 died so).
@@ -203,7 +249,8 @@ def launch(resume_sid: str | None = None) -> None:
     if resume_sid:
         cmd = [claude_bin(), "--bg", "--resume", resume_sid, "--permission-mode", "auto", RESUME_PROMPT]
     else:
-        cmd = [claude_bin(), "--bg", "-n", f"eLibrary autopilot {n}", "--permission-mode", "auto", NEW_PROMPT]
+        cmd = [claude_bin(), "--bg", "-n", f"eLibrary autopilot {n}", "--permission-mode", "auto",
+               NEW_PROMPT + take_stuck_note()]
     r = run(own_scope(n) + cmd, cwd=PROJECT)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{8})", r.stdout + r.stderr)
     if not m:
@@ -501,8 +548,19 @@ def tick() -> None:
             if limited and wait is None and t - s["rate_limited_at"] > 600:
                 stop_session(cur)
                 launch(resume_sid=sid)
-            return
-        if done:
+                return
+            if not (s.get("last_event") == "Stop" and t - s.get("last_event_ts", t) > STUCK_AFTER):
+                return
+            # D-129: the session ended its turn without step-done and has been idle: it is waiting
+            # for something nobody will answer. Replace it instead of waiting for ever.
+            if not note_stuck(sid, f"it was idle for {STUCK_AFTER // 60} minutes without step-done."):
+                pause("sessions got stuck three times within 6 hours; see the log")
+                return
+            log(f"session {sid[:8]} idle without step-done; starting a fresh one")
+            stop_session(cur)
+            set_current(None)
+            cur = None
+        elif done:
             if alive:
                 time.sleep(5)  # let the final turn settle
                 stop_session(cur)
@@ -517,9 +575,18 @@ def tick() -> None:
             launch(resume_sid=sid)
             return
         else:
-            pause(f"session {sid[:8]} closed without step-done (closed by hand or crashed). "
-                  "Run `autopilot.py resume` to continue it.")
-            return
+            owner_exit, _ = transcript_tail(sid)
+            if owner_exit:
+                pause(f"session {sid[:8]} was ended by the owner (/exit). "
+                      "Run `autopilot.py resume` to continue.")
+                return
+            # D-129: closed without /exit (crash, usage limit, restart): carry on with a fresh one.
+            if not note_stuck(sid, "it ended without step-done."):
+                pause("sessions ended without step-done three times within 6 hours; see the log")
+                return
+            log(f"session {sid[:8]} ended without step-done; starting a fresh one")
+            set_current(None)
+            cur = None
     if wait:
         log(f"waiting for the usage limit to reset at {fmt_time(wait)}")
         return
