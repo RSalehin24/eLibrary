@@ -13,6 +13,7 @@ workspace = true
 contracts-ids = { path = "../contracts-ids" }
 domain-classify = { path = "../domain-classify" }
 domain-document = { path = "../domain-document" }
+domain-entities = { path = "../domain-entities" }
 domain-parse = { path = "../domain-parse" }
 domain-structure = { path = "../domain-structure" }
 domain-text = { path = "../domain-text" }

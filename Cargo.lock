@@ -481,6 +481,7 @@ dependencies = [
  "contracts-ids",
  "domain-classify",
  "domain-document",
+ "domain-entities",
  "domain-parse",
  "domain-ruleset",
  "domain-structure",
