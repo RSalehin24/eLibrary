@@ -28,6 +28,31 @@ const MAX_LIMIT: i64 = 100;
 const STATES: [&str; 3] = ["published", "archived", "deleted"];
 
 pub(crate) fn routes() -> axum::Router<Arc<SignedIn>> {
+    book_routes().merge(agent_routes())
+}
+
+fn agent_routes() -> axum::Router<Arc<SignedIn>> {
+    axum::Router::new()
+        .route("/api/catalog/manage/agents", get(crate::agents::list_route))
+        .route(
+            "/api/catalog/manage/agents/merge",
+            post(crate::agent_merge::merge_route),
+        )
+        .route(
+            "/api/catalog/manage/agents/{id}",
+            get(crate::agents::detail_route),
+        )
+        .route(
+            "/api/catalog/manage/agents/{id}/split",
+            post(crate::agent_merge::split_route),
+        )
+        .route(
+            "/api/catalog/manage/agents/{id}/aliases",
+            post(crate::agents::alias_route),
+        )
+}
+
+fn book_routes() -> axum::Router<Arc<SignedIn>> {
     axum::Router::new()
         .route("/api/catalog/manage/books", get(list_route))
         .route(
@@ -37,15 +62,6 @@ pub(crate) fn routes() -> axum::Router<Arc<SignedIn>> {
         .route(
             "/api/catalog/manage/books/{id}/archive",
             post(archive_route),
-        )
-        .route("/api/catalog/manage/agents", get(crate::agents::list_route))
-        .route(
-            "/api/catalog/manage/agents/{id}",
-            get(crate::agents::detail_route),
-        )
-        .route(
-            "/api/catalog/manage/agents/{id}/aliases",
-            post(crate::agents::alias_route),
         )
         .route(
             "/api/catalog/manage/books/{id}/metadata",

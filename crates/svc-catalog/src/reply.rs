@@ -12,6 +12,10 @@ use serde::Serialize;
 const PUBLIC_CACHE: &str = "public, max-age=60";
 const PRIVATE_CACHE: &str = "private, no-store";
 const PEER_RETRY_SECONDS: u64 = 5;
+const CONFLICT: (CommonErrorCode, &str) = (
+    CommonErrorCode::Conflict,
+    "This does not fit the current state; reload and check.",
+);
 const STALE: (CommonErrorCode, &str) = (
     CommonErrorCode::StaleRevision,
     "The book changed since you read it; reload and try again.",
@@ -50,6 +54,8 @@ pub(crate) enum Failure {
     IdempotencyConflict,
     /// `If-Match` names a revision that is not the book's current one.
     StaleRevision,
+    /// The request conflicts with the current state of the named agents or books.
+    Conflict,
     Internal,
 }
 
@@ -139,6 +145,7 @@ impl IntoResponse for Failure {
             | Self::Forbidden
             | Self::IdempotencyConflict
             | Self::StaleRevision
+            | Self::Conflict
             | Self::Internal => self.plain(),
         }
     }
@@ -173,6 +180,7 @@ impl Failure {
                 "The Idempotency-Key was used with another request.",
             ),
             Self::StaleRevision => STALE,
+            Self::Conflict => CONFLICT,
             // why: `Invalid` and `Catalog` carry their own envelope in `into_response`.
             Self::Invalid(_) | Self::Catalog(_) | Self::Internal => BROKEN,
         };

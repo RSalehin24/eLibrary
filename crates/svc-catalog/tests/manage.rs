@@ -425,3 +425,131 @@ async fn bad_agent_requests_are_refused() -> Result<(), Failure> {
     assert_eq!(limit.0, StatusCode::UNPROCESSABLE_ENTITY);
     world.clean()
 }
+
+async fn second_book(app: &Router) -> Result<(), Failure> {
+    let mut body = common::staged_build(app, OTHER_BOOK, "other-build").await?;
+    let fields = [
+        ("slug", json!("other")),
+        ("title", json!("অন্য বই")),
+        ("credits", json!([{"role": "writer", "name": "অন্য লেখক"}])),
+    ];
+    for (name, value) in fields {
+        body.as_object_mut()
+            .map(|m| m.insert(name.to_owned(), value));
+    }
+    assert_eq!(
+        common::publish(app, OTHER_BOOK, &body).await?.0,
+        StatusCode::CREATED
+    );
+    Ok(())
+}
+
+async fn agents_by_name(pool: &PgPool) -> Result<(String, String), Failure> {
+    let first: uuid::Uuid =
+        sqlx::query_scalar("select id from agents where display_name like 'বিভূতি%'")
+            .fetch_one(pool)
+            .await?;
+    let second: uuid::Uuid =
+        sqlx::query_scalar("select id from agents where display_name = 'অন্য লেখক'")
+            .fetch_one(pool)
+            .await?;
+    Ok((first.to_string(), second.to_string()))
+}
+
+async fn writer_books(app: &Router, id: &str) -> Result<usize, Failure> {
+    let answer = call(app, ("GET", &format!("/api/catalog/books?writer={id}"))).await?;
+    Ok(answer
+        .1
+        .pointer("/items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len))
+}
+
+const MERGE: &str = "/api/catalog/manage/agents/merge";
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_merge_repoints_credits_and_keeps_the_old_name_findable() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    second_book(&world.app).await?;
+    let (keep, gone) = agents_by_name(&world.pool).await?;
+    let merged = post_json(
+        &world.app,
+        MERGE,
+        &json!({"keep_id": keep, "merge_ids": [gone]}),
+    )
+    .await?;
+    assert_eq!(merged.0, StatusCode::OK, "{}", merged.1);
+    assert_eq!(writer_books(&world.app, &keep).await?, 2);
+    // the old name is an alias of the kept writer, who now credits both books
+    assert_eq!(
+        books_found(&world.app, "%E0%A6%85%E0%A6%A8%E0%A7%8D%E0%A6%AF").await?,
+        2
+    );
+    let hidden = call(
+        &world.app,
+        ("GET", &format!("/api/catalog/manage/agents/{gone}")),
+    )
+    .await?;
+    assert_eq!(hidden.0, StatusCode::NOT_FOUND);
+    let again = post_json(
+        &world.app,
+        MERGE,
+        &json!({"keep_id": keep, "merge_ids": [gone]}),
+    )
+    .await?;
+    assert_eq!(again.0, StatusCode::CONFLICT);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_split_puts_back_what_the_merge_moved() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    second_book(&world.app).await?;
+    let (keep, gone) = agents_by_name(&world.pool).await?;
+    post_json(
+        &world.app,
+        MERGE,
+        &json!({"keep_id": keep, "merge_ids": [gone]}),
+    )
+    .await?;
+    let split = format!("/api/catalog/manage/agents/{gone}/split");
+    let back = post_json(&world.app, &split, &json!({})).await?;
+    assert_eq!(back.0, StatusCode::OK, "{}", back.1);
+    assert_eq!(writer_books(&world.app, &gone).await?, 1);
+    assert_eq!(writer_books(&world.app, &keep).await?, 1);
+    assert_eq!(
+        books_found(&world.app, "%E0%A6%85%E0%A6%A8%E0%A7%8D%E0%A6%AF").await?,
+        1
+    );
+    let twice = post_json(&world.app, &split, &json!({})).await?;
+    assert_eq!(twice.0, StatusCode::CONFLICT);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn bad_merges_are_refused_and_change_nothing() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let id = agent_id(&world.pool).await?;
+    let path = "/api/catalog/manage/agents/merge";
+    let bad = [
+        json!({"keep_id": id, "merge_ids": []}),
+        json!({"keep_id": id, "merge_ids": [id]}),
+        json!({"keep_id": id}),
+    ];
+    assert!(all_unprocessable(&world.app, path, &bad).await?);
+    let unknown = post_json(
+        &world.app,
+        path,
+        &json!({"keep_id": id, "merge_ids": [OTHER_BOOK]}),
+    )
+    .await?;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        count(&world.pool, "select count(*) from agent_merges").await?,
+        0
+    );
+    world.clean()
+}

@@ -144,6 +144,13 @@ struct CreditView {
     role: String,
 }
 
+/// One agent with its aliases as the answer of a change.
+pub(crate) async fn view(pool: &PgPool, id: Uuid) -> Result<Response, Failure> {
+    let agent = agent_row(pool, id).await?;
+    let aliases = aliases_of(pool, id).await?;
+    Ok(private_json(StatusCode::OK, &AgentView { agent, aliases }))
+}
+
 #[derive(Serialize)]
 struct Detail {
     #[serde(flatten)]
