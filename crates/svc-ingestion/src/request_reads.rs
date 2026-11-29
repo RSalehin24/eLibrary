@@ -10,6 +10,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::query::{cursor, decode, known, limit, pairs};
 use crate::reply::{Failure, private_json};
 use crate::signed_in::{SignedIn, operator};
 
@@ -90,55 +91,15 @@ struct Filter {
     limit: i64,
 }
 
-fn known(value: &str, list: &[&str], field: &'static str) -> Result<String, Failure> {
-    list.contains(&value)
-        .then(|| value.to_owned())
-        .ok_or(Failure::Invalid(field))
-}
-
-fn cursor(text: &str) -> Option<(i64, Uuid)> {
-    let (micros, id) = text.split_once('_')?;
-    Some((micros.parse().ok()?, Uuid::parse_str(id).ok()?))
-}
-
-fn hex_byte(high: u8, low: u8) -> Option<u8> {
-    let text = std::str::from_utf8(&[high, low]).ok()?.to_owned();
-    u8::from_str_radix(&text, 16).ok()
-}
-
-/// The text of a query value: `+` is a space and `%XX` a byte; anything else is itself.
-fn decode(value: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut rest = value.bytes();
-    while let Some(b) = rest.next() {
-        let byte = match b {
-            b'+' => b' ',
-            b'%' => hex_byte(rest.next()?, rest.next()?)?,
-            other => other,
-        };
-        bytes.push(byte);
-    }
-    String::from_utf8(bytes).ok()
-}
-
 fn parse_filter(raw: Option<&str>) -> Result<Filter, Failure> {
     let mut filter = Filter {
         limit: DEFAULT_LIMIT,
         ..Filter::default()
     };
-    for pair in raw
-        .unwrap_or_default()
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-    {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+    for (name, value) in pairs(raw) {
         apply(&mut filter, name, value)?;
     }
-    if (1..=MAX_LIMIT).contains(&filter.limit) {
-        Ok(filter)
-    } else {
-        Err(Failure::Invalid("limit"))
-    }
+    Ok(filter)
 }
 
 fn apply(filter: &mut Filter, name: &str, value: &str) -> Result<(), Failure> {
@@ -147,7 +108,7 @@ fn apply(filter: &mut Filter, name: &str, value: &str) -> Result<(), Failure> {
         "outcome" => filter.outcome = Some(known(value, &OUTCOMES, "outcome")?),
         "q" => filter.q = Some(search_text(value)?),
         "after" => filter.after = Some(cursor(value).ok_or(Failure::Invalid("after"))?),
-        "limit" => filter.limit = value.parse().map_err(|_| Failure::Invalid("limit"))?,
+        "limit" => filter.limit = limit(value, MAX_LIMIT)?,
         _ => return Err(Failure::Invalid("query")),
     }
     Ok(())

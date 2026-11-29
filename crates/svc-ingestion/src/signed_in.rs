@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
+use crate::job_reads::{attempts_route, audit_route, job_route, jobs_route, request_log_route};
 use crate::reply::Failure;
 use crate::request_action_route::action_route;
 use crate::request_post::create_route;
@@ -42,6 +43,11 @@ pub fn routes(signed: SignedIn) -> Router {
             get(list_route).post(create_route),
         )
         .route("/api/ingestion/requests/{id}", get(one_route))
+        .route("/api/ingestion/requests/{id}/log", get(request_log_route))
+        .route("/api/ingestion/jobs", get(jobs_route))
+        .route("/api/ingestion/jobs/{id}", get(job_route))
+        .route("/api/ingestion/jobs/{id}/attempts", get(attempts_route))
+        .route("/api/ingestion/audit", get(audit_route))
         .route(
             "/api/ingestion/requests/{id}/actions/{action}",
             post(action_route),
