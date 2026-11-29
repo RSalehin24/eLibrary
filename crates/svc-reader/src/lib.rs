@@ -3,6 +3,7 @@
 
 use sqlx::migrate::Migrator;
 
+pub mod build;
 pub mod config;
 mod copies;
 pub mod epub;
@@ -13,6 +14,7 @@ pub mod epub_toc;
 pub(crate) mod epub_xml;
 pub mod epub_zip;
 pub mod events;
+pub mod retry;
 pub mod runner;
 
 /// The `reader` database schema, embedded; applied only by the `migrate` one-shot.

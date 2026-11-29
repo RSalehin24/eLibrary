@@ -15,8 +15,8 @@ Status: DRAFT
 |---|---|---|---|
 | (none) | Building | `book.published` or `book.version_changed` (`replaced`) only, startup resync of a missing copy | no Ready copy for `(book_id, version_id)`; job idempotent |
 | Building | Ready | build finished | `content_hash` computed; package file renamed into place; in one transaction the new Ready replaces the previous Ready copy of the same book (partial unique index) |
-| Building | Building | retryable error (catalog unreachable, timeout) | attempts below the cap, exponential backoff |
-| Building | Failed | permanent error (`not_an_epub`, `package_too_large`, parse error) or attempts exhausted | typed `error_code` stored |
+| Building | Building | retryable error (catalog unreachable, timeout, any answer but 200 or 404) | attempts below the cap (6), backoff 1 min, 5 min, 30 min, 2 h, 6 h held in `copy_jobs.claimed_until`; each claim counts as an attempt, so a build that crashes is capped too |
+| Building | Failed | permanent error or attempts exhausted | typed `error_code` stored and the job dropped: `not_an_epub`, `package_too_large`, `unsafe_archive`, `parse_error` (from the structure reader), `hash_mismatch` (bytes differ from the event's `epub_sha256`), `source_missing` (catalog answers 404), `internal_error` (the parse task panicked), `fetch_failed` (six transient failures) |
 | Failed | Building | manual rebuild or resync | operator action audited |
 | Ready | Withdrawn | `book.unpublished` (archived or deleted) for this book | files kept until the retention sweep |
 | Withdrawn | Building | `book.published` for the same `(book_id, version_id)` | idempotent |
