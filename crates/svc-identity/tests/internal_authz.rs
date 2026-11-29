@@ -289,3 +289,41 @@ async fn check_read_once_consumed() -> Result<(), Failure> {
 fn rand_seed() -> u128 {
     now().unix_millis().into()
 }
+
+fn enrolment_request(pending: &IssuedSession, path: &str, csrf: &str) -> AuthorizeRequest {
+    AuthorizeRequest {
+        path: path.to_owned(),
+        ..request("POST", pending, Some(csrf.to_owned()))
+    }
+}
+
+fn denied_with(reason: AuthzDenial) -> Authorization {
+    Authorization::Denied { reason }
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_pending_session_may_only_enrol_and_only_without_a_confirmed_factor()
+-> Result<(), Failure> {
+    let pool = pool().await?;
+    let pending = session_for(&pool, SessionState::PendingTotp).await?;
+    let csrf = session::csrf_token_for(&pending.token);
+    let setup = "/api/identity/me/totp/setup";
+    let allowed = authorize(&pool, &enrolment_request(&pending, setup, &csrf), now()).await?;
+    assert!(matches!(allowed, Authorization::Allow { ref scopes, .. } if scopes.is_empty()));
+    let elsewhere = enrolment_request(&pending, "/api/identity/me", &csrf);
+    let got = authorize(&pool, &elsewhere, now()).await?;
+    assert_eq!(got, denied_with(AuthzDenial::TotpIncomplete));
+    let forged = enrolment_request(&pending, setup, "nope");
+    let got = authorize(&pool, &forged, now()).await?;
+    assert_eq!(got, denied_with(AuthzDenial::CsrfInvalid));
+    sqlx::query(
+        "insert into totp (user_id, secret_enc, state, confirmed_at) values ($1::uuid, '\\x00', 'enabled', now())",
+    )
+    .bind(USER)
+    .execute(&pool)
+    .await?;
+    let again = authorize(&pool, &enrolment_request(&pending, setup, &csrf), now()).await?;
+    assert_eq!(again, denied_with(AuthzDenial::TotpIncomplete));
+    Ok(())
+}

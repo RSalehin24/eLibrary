@@ -87,3 +87,7 @@ Written (inside the change transaction) then Visible (committed, ordered by `cur
 ## Admin host commands (REQ-IDN-032, 033)
 
 `admin-reset` and `seed-first-admin`: DryRun (default, prints the plan) then Applied only with an explicit flag; seed refuses when an admin exists in any state (and when the address has an account); reset sets a one-time setup link, never a password; every applied run is audited and a dry run writes nothing. The setup link is an `invite` link stored by hash without a mail request or event; its token is shown once on stdout.
+
+## First TOTP enrolment (D-125)
+
+An account with `totp_required` and no confirmed TOTP signs in to a `pending_totp` session. That session is refused everywhere (`mfa_incomplete`) except `POST /me/totp/setup` and `POST /me/totp/confirm` (CSRF token checked, no scopes). A valid confirm enables TOTP and promotes the session to `authenticated`. Once a TOTP is confirmed the pending session can only use `POST /auth/totp/verify`.

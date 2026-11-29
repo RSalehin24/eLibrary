@@ -12,7 +12,7 @@ Roles: `reader`, `operator`, `admin`. Scopes: `browse`, `preview`, `read`, `read
 
 | Method | Path | Scope | Purpose | Errors |
 |---|---|---|---|---|
-| POST | `/auth/sign-in` | public | `{email, password}`; sets the session cookie. Response `{status: "active", user, csrf_token}` or `{status: "totp_required"}` (pending session, no authenticated access yet). Uniform for unknown and wrong credentials; throttled | `invalid_credentials`, `rate_limited` |
+| POST | `/auth/sign-in` | public | `{email, password}`; sets the session cookie. Response `{status: "active", user, csrf_token}` or `{status: "totp_required", csrf_token}` (pending session: no authenticated access except TOTP enrolment, D-125). Uniform for unknown and wrong credentials; throttled | `invalid_credentials`, `rate_limited` |
 | POST | `/auth/totp/verify` | public | `{code}` with the pending-session cookie; completes sign-in; a used time step is rejected | `invalid_code`, `rate_limited` |
 | POST | `/auth/sign-out` | session | revokes this session | |
 | GET | `/auth/session` | session | `{user, csrf_token, expires_at}`; 401 when there is no valid session | `unauthenticated` |
@@ -32,8 +32,8 @@ Roles: `reader`, `operator`, `admin`. Scopes: `browse`, `preview`, `read`, `read
 | DELETE | `/me/profile-image` | session | remove the image | |
 | GET | `/users/{id}/profile-image` | session | stream of a user's image (`private, no-store`); allowed only to the owner or a holder of `manage_users` (REQ-IDN-034) | `not_found`, `forbidden` |
 | GET | `/me/totp` | session | status (`off`, `pending`, `on`, `required`) | |
-| POST | `/me/totp/setup` | session | starts enrolment; returns provisioning URI and secret once | |
-| POST | `/me/totp/confirm` | session | `{code}`; enables TOTP (two-step) | `invalid_code` |
+| POST | `/me/totp/setup` | session, or pending session while no TOTP is confirmed (D-125) | starts enrolment; returns provisioning URI and secret once | |
+| POST | `/me/totp/confirm` | session, or pending session while no TOTP is confirmed (D-125) | `{code}`; enables TOTP (two-step); a pending session becomes authenticated | `invalid_code` |
 | POST | `/me/totp/disable` | session | `{password, code}` re-authentication; refused when the account requires TOTP | `invalid_credentials`, `invalid_code`, `forbidden` |
 | POST | `/me/totp/reveal` | session | `{password, code}`; shows the secret again | `invalid_credentials`, `invalid_code` |
 | GET | `/me/kindle-addresses` | kindle | up to 5 validated addresses | |

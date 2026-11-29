@@ -210,7 +210,9 @@ async fn pending_cookie(app: &Router) -> Result<String, Failure> {
         .oneshot(post(SIGN_IN, &credentials(PASSWORD), None)?)
         .await?;
     let cookie = cookie_pair(&response)?;
-    assert_eq!(at(&json(response).await?, "/status"), "totp_required");
+    let body = json(response).await?;
+    assert_eq!(at(&body, "/status"), "totp_required");
+    assert_ne!(at(&body, "/csrf_token"), "");
     Ok(cookie)
 }
 
@@ -1497,4 +1499,34 @@ fn header_text<'a>(response: &'a Response<Body>, name: &str) -> &'a str {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn an_account_that_requires_totp_enrols_from_its_pending_session() -> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    sqlx::query("update users set totp_required = true where id = $1")
+        .bind(uuid::Uuid::parse_str(USER)?)
+        .execute(&pool)
+        .await?;
+    let cookie = pending_cookie(&app).await?;
+    let session = Session {
+        app: app.clone(),
+        cookie: cookie.clone(),
+    };
+    let early = app.clone().oneshot(get_session(&cookie)?).await?;
+    assert_eq!(early.status(), StatusCode::UNAUTHORIZED);
+    let setup = json(session.post("/setup", "").await?).await?;
+    let secret = at(&setup, "/secret").to_owned();
+    let confirmed = session.status("/confirm", &code_body(&secret, -1)?).await?;
+    assert_eq!(confirmed, StatusCode::OK);
+    let promoted = app.clone().oneshot(get_session(&cookie)?).await?;
+    assert_eq!(promoted.status(), StatusCode::OK);
+    // why: with a confirmed factor a new pending session must prove it; it cannot enrol again.
+    let again = Session {
+        app: app.clone(),
+        cookie: pending_cookie(&app).await?,
+    };
+    assert_eq!(again.status("/setup", "").await?, StatusCode::UNAUTHORIZED);
+    Ok(())
 }

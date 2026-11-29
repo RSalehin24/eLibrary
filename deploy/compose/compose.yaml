@@ -108,7 +108,7 @@ services:
     environment:
       ELIBRARY_LISTEN_ADDRESS: 0.0.0.0:8080
       ELIBRARY_INTERNAL_ADDRESS: 0.0.0.0:9090
-      ELIBRARY_PUBLIC_ORIGIN: https://127.0.0.1:8443
+      ELIBRARY_PUBLIC_ORIGIN: https://localhost:8443
       ELIBRARY_UPSTREAM_IDENTITY: http://identity:8080
       ELIBRARY_UPSTREAM_CATALOG: http://catalog:8080
       ELIBRARY_UPSTREAM_READER: http://reader:8080
@@ -156,7 +156,7 @@ services:
       ELIBRARY_DATABASE_USER: identity
       ELIBRARY_DATABASE_PASSWORD_FILE: /run/secrets/identity_db_password
       ELIBRARY_TOTP_KEY_FILE: /run/secrets/identity_totp_key
-      ELIBRARY_PUBLIC_ORIGIN: https://127.0.0.1:8443
+      ELIBRARY_PUBLIC_ORIGIN: https://localhost:8443
       ELIBRARY_SERVICE_CALLERS: gateway:1:/run/secrets/service_token_key_gateway,catalog:1:/run/secrets/service_token_key_catalog,reader:1:/run/secrets/service_token_key_reader,ingestion:1:/run/secrets/service_token_key_ingestion,notify:1:/run/secrets/service_token_key_notify
     secrets:
       - identity_db_password

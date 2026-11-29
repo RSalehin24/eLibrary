@@ -224,7 +224,7 @@ impl From<Profile> for UserView {
 #[serde(tag = "status", rename_all = "snake_case")]
 enum SignInReply {
     Active { user: UserView, csrf_token: String },
-    TotpRequired,
+    TotpRequired { csrf_token: String },
 }
 
 #[derive(Serialize)]
@@ -257,9 +257,11 @@ async fn sign_in_route(
             };
             Ok(Reply::with_session(&issued.token).json(&reply))
         }
-        SignInOutcome::SecondFactorRequired(issued) => {
-            Ok(Reply::with_session(&issued.token).json(&SignInReply::TotpRequired))
-        }
+        SignInOutcome::SecondFactorRequired(issued) => Ok(Reply::with_session(&issued.token).json(
+            &SignInReply::TotpRequired {
+                csrf_token: issued.csrf_token.clone(),
+            },
+        )),
         SignInOutcome::Rejected => Err(Failure::InvalidCredentials),
         SignInOutcome::Throttled => Err(Failure::RateLimited),
     }
@@ -356,6 +358,25 @@ async fn signed_in_session(
     }
 }
 
+/// The session of an enrolment call: signed in, or still waiting for its second factor while the
+/// account has no confirmed TOTP (D-125).
+async fn enrolling_session(
+    shared: &Shared,
+    headers: &HeaderMap,
+) -> Result<session::LiveSession, Failure> {
+    let token = cookie::session_token(headers).ok_or(Failure::Unauthenticated)?;
+    let live = session::lookup(&shared.pool, token, SystemClock.now())
+        .await?
+        .ok_or(Failure::Unauthenticated)?;
+    let allowed = live.state == SessionState::Authenticated
+        || totp_manage::can_enrol(&shared.pool, live.user_id).await?;
+    if allowed {
+        Ok(live)
+    } else {
+        Err(Failure::Unauthenticated)
+    }
+}
+
 async fn signed_in_user(shared: &Shared, headers: &HeaderMap) -> Result<uuid::Uuid, Failure> {
     Ok(signed_in_session(shared, headers).await?.user_id)
 }
@@ -438,7 +459,7 @@ async fn totp_setup_route(
     State(shared): State<Arc<Shared>>,
     headers: HeaderMap,
 ) -> Result<Json<Enrolment>, Failure> {
-    let id = signed_in_user(&shared, &headers).await?;
+    let id = enrolling_session(&shared, &headers).await?.user_id;
     let enrolment = totp_manage::setup(shared.manage(), id).await?.settle()?;
     Ok(Json(enrolment))
 }
@@ -448,10 +469,14 @@ async fn totp_confirm_route(
     headers: HeaderMap,
     Json(body): Json<TotpBody>,
 ) -> Result<Json<TotpStatus>, Failure> {
-    let id = signed_in_user(&shared, &headers).await?;
-    totp_manage::confirm(shared.manage(), id, &body.code)
+    let live = enrolling_session(&shared, &headers).await?;
+    totp_manage::confirm(shared.manage(), live.user_id, &body.code)
         .await?
         .settle()?;
+    // why: a valid code just proved the new factor, which is what the pending session waited for.
+    if live.state == SessionState::PendingTotp {
+        session::promote(&mut *shared.pool.acquire().await?, live.id).await?;
+    }
     Ok(Json(TotpStatus { state: "on" }))
 }
 

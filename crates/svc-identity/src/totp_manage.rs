@@ -72,6 +72,16 @@ pub(crate) struct Reauth<'a> {
     pub code: &'a str,
 }
 
+/// True while the account has no confirmed TOTP, so a pending session may enrol one (D-125).
+pub(crate) async fn can_enrol(pool: &PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select not exists (select 1 from totp where user_id = $1 and state = 'enabled')",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+}
+
 pub(crate) async fn status(pool: &PgPool, user: Uuid) -> Result<&'static str, sqlx::Error> {
     let row = sqlx::query(
         "select u.totp_required, coalesce(t.state, 'none') as state

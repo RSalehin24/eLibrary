@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::capabilities;
 use crate::session::{self, SessionState};
+use crate::totp_manage;
 
 #[derive(Debug, Error)]
 pub enum AuthzError {
@@ -89,7 +90,7 @@ pub async fn authorize(
         return Ok(Authorization::NoSession);
     };
     if live.state != SessionState::Authenticated {
-        return Ok(denied(AuthzDenial::TotpIncomplete));
+        return pending(pool, request, (token, live.user_id, now)).await;
     }
     let Some(caps) = capabilities::resolve(pool, live.user_id, now).await? else {
         return Ok(denied(AuthzDenial::AccountInactive));
@@ -102,6 +103,37 @@ pub async fn authorize(
         user_id: live.user_id,
         scopes: caps.scope_names().to_vec(),
         grant_version,
+    })
+}
+
+/// The two routes a `pending_totp` session may call, and only while no TOTP is confirmed (D-125).
+const ENROLMENT_PATHS: [&str; 2] = [
+    "/api/identity/me/totp/setup",
+    "/api/identity/me/totp/confirm",
+];
+
+fn is_enrolment(request: &AuthorizeRequest) -> bool {
+    request.method.eq_ignore_ascii_case("POST") && ENROLMENT_PATHS.contains(&request.path.as_str())
+}
+
+/// A session still waiting for its second factor: refused everywhere except enrolment, which
+/// carries no scopes.
+async fn pending(
+    pool: &PgPool,
+    request: &AuthorizeRequest,
+    (token, user_id, now): (&str, Uuid, Instant),
+) -> Result<Authorization, AuthzError> {
+    let may_enrol = is_enrolment(request) && totp_manage::can_enrol(pool, user_id).await?;
+    if !may_enrol || capabilities::resolve(pool, user_id, now).await?.is_none() {
+        return Ok(denied(AuthzDenial::TotpIncomplete));
+    }
+    if !csrf_ok(request, token) {
+        return Ok(denied(AuthzDenial::CsrfInvalid));
+    }
+    Ok(Authorization::Allow {
+        user_id,
+        scopes: Vec::new(),
+        grant_version: grant_version(pool, user_id).await?,
     })
 }
 
