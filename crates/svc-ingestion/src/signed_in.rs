@@ -21,6 +21,7 @@ use crate::reply::Failure;
 use crate::request_action_route::action_route;
 use crate::request_post::create_route;
 use crate::request_reads::{list_route, one_route};
+use crate::review_reads::{document_route, review_route};
 
 const GATEWAY: &str = "gateway";
 const OPERATE: &str = "operate";
@@ -46,6 +47,8 @@ pub fn routes(signed: SignedIn) -> Router {
         )
         .route("/api/ingestion/requests/{id}", get(one_route))
         .route("/api/ingestion/requests/{id}/log", get(request_log_route))
+        .route("/api/ingestion/requests/{id}/document", get(document_route))
+        .route("/api/ingestion/requests/{id}/review", get(review_route))
         .route("/api/ingestion/console/summary", get(summary_route))
         .route("/api/ingestion/jobs", get(jobs_route))
         .route("/api/ingestion/jobs/{id}", get(job_route))
