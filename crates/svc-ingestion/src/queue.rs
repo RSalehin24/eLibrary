@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use platform_time::Instant;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgExecutor, Row};
 use uuid::Uuid;
 
 use crate::retry::{ErrorClass, Next, decide};
@@ -201,7 +201,10 @@ fn job_of(row: &sqlx::postgres::PgRow, lease_expires_at: Instant) -> Result<Job,
 ///
 /// # Errors
 /// On a database error.
-pub async fn claim(pool: &PgPool, request: ClaimRequest<'_>) -> Result<Option<Job>, QueueError> {
+pub async fn claim(
+    executor: impl PgExecutor<'_>,
+    request: ClaimRequest<'_>,
+) -> Result<Option<Job>, QueueError> {
     let expires = request
         .now
         .checked_add(request.lease)
@@ -210,7 +213,7 @@ pub async fn claim(pool: &PgPool, request: ClaimRequest<'_>) -> Result<Option<Jo
         .bind(request.worker)
         .bind(expires.to_offset_date_time())
         .bind(request.now.to_offset_date_time())
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?;
     row.map(|row| job_of(&row, expires)).transpose()
 }
@@ -483,11 +486,21 @@ pub async fn acknowledge_cancel(
     })
 }
 
+/// One job the reaper moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReapedJob {
+    pub id: Uuid,
+    pub request_id: Option<Uuid>,
+    /// `true`: ended `failed` (`lease_expired`); `false`: queued again.
+    pub ended: bool,
+}
+
 /// What one reaper pass did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reaped {
     pub requeued: i64,
     pub failed: i64,
+    pub jobs: Vec<ReapedJob>,
 }
 
 const REAP: &str = "with expired as (
@@ -496,12 +509,24 @@ const REAP: &str = "with expired as (
      back as (
         update jobs j set state = 'queued', run_after = $1, lease_owner = null,
                lease_expires_at = null, error_class = 'retryable', error_code = 'lease_expired'
-          from expired e where j.id = e.id and e.attempt < e.max_attempts returning j.id),
+          from expired e where j.id = e.id and e.attempt < e.max_attempts
+          returning j.id, j.request_id),
      gone as (
         update jobs j set state = 'failed', finished_at = $1, lease_owner = null,
                lease_expires_at = null, error_class = 'permanent', error_code = 'lease_expired'
-          from expired e where j.id = e.id and e.attempt >= e.max_attempts returning j.id)
-     select (select count(*) from back) as requeued, (select count(*) from gone) as failed";
+          from expired e where j.id = e.id and e.attempt >= e.max_attempts
+          returning j.id, j.request_id)
+     select id, request_id, false as ended from back
+     union all
+     select id, request_id, true as ended from gone";
+
+fn reaped_job(row: &sqlx::postgres::PgRow) -> Result<ReapedJob, QueueError> {
+    Ok(ReapedJob {
+        id: row.try_get("id")?,
+        request_id: row.try_get("request_id")?,
+        ended: row.try_get("ended")?,
+    })
+}
 
 /// Moves every running job whose lease has expired back to `queued` (attempts left) or to
 /// `failed` with code `lease_expired`. The only time-driven transition; idempotent.
@@ -509,12 +534,42 @@ const REAP: &str = "with expired as (
 /// # Errors
 /// On a database error.
 pub async fn reap(conn: &mut PgConnection, now: Instant) -> Result<Reaped, QueueError> {
-    let row = sqlx::query(REAP)
+    let rows = sqlx::query(REAP)
         .bind(now.to_offset_date_time())
-        .fetch_one(conn)
+        .fetch_all(conn)
         .await?;
+    let jobs = rows.iter().map(reaped_job).collect::<Result<Vec<_>, _>>()?;
+    let failed = jobs.iter().filter(|job| job.ended).count();
     Ok(Reaped {
-        requeued: row.try_get("requeued")?,
-        failed: row.try_get("failed")?,
+        requeued: i64::try_from(jobs.len() - failed).unwrap_or(i64::MAX),
+        failed: i64::try_from(failed).unwrap_or(i64::MAX),
+        jobs,
+    })
+}
+
+/// Ends a running job `cancelled` without a flag: its request cannot run any more (it was
+/// cancelled or discarded between the claim and the start).
+///
+/// # Errors
+/// On a database error.
+pub async fn abandon(
+    conn: &mut PgConnection,
+    hold: Hold,
+    now: Instant,
+) -> Result<Settled, QueueError> {
+    let done = sqlx::query(
+        "update jobs set state = 'cancelled', finished_at = $3, lease_owner = null,
+                lease_expires_at = null
+          where id = $1 and lease_epoch = $2 and state = 'running'",
+    )
+    .bind(hold.id)
+    .bind(hold.epoch)
+    .bind(now.to_offset_date_time())
+    .execute(conn)
+    .await?;
+    Ok(if done.rows_affected() == 1 {
+        Settled::Applied
+    } else {
+        Settled::Stale
     })
 }

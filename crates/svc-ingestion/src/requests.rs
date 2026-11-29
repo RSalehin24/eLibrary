@@ -161,6 +161,24 @@ pub struct Revision {
     pub state_version: i64,
 }
 
+/// Locks a request and reads its current revision, for a caller that holds the right to change
+/// it (a worker with a lease) and has no earlier read to compare with.
+///
+/// # Errors
+/// `NotFound` or a database error.
+pub async fn revision_of(conn: &mut PgConnection, id: Uuid) -> Result<Revision, RequestError> {
+    let (_, state_version) = current(conn, id).await?;
+    Ok(Revision { id, state_version })
+}
+
+/// The status and outcome of a request, locking its row.
+///
+/// # Errors
+/// `NotFound` or a database error.
+pub async fn state_of(conn: &mut PgConnection, id: Uuid) -> Result<Snapshot, RequestError> {
+    Ok(current(conn, id).await?.0)
+}
+
 /// Who changes it, and when.
 #[derive(Debug, Clone, Copy)]
 pub struct Stamp<'a> {
