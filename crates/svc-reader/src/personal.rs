@@ -321,3 +321,64 @@ pub async fn delete_bookmark(
         .await?;
     Ok(done.rows_affected() > 0)
 }
+
+/// One progress row of the export: the slug is empty for a book the reader no longer has a copy of.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+pub struct ExportedProgress {
+    pub book_id: Uuid,
+    pub slug: Option<String>,
+    pub section_id: Uuid,
+    pub offset: i32,
+    pub percent: f64,
+    pub locator: String,
+    pub revision: i64,
+}
+
+/// One bookmark of the export.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+pub struct ExportedBookmark {
+    pub id: Uuid,
+    pub book_id: Uuid,
+    pub anchor: Value,
+    pub anchored_version: Uuid,
+    pub anchor_state: String,
+    pub label: Option<String>,
+}
+
+/// Every progress row of the user.
+///
+/// # Errors
+/// The database refused.
+pub async fn export_progress(
+    connection: &mut PgConnection,
+    user: Uuid,
+) -> Result<Vec<ExportedProgress>, sqlx::Error> {
+    sqlx::query_as(
+        "select p.book_id, c.slug, p.section_id, p.\"offset\", p.percent::float8 as percent,
+                p.locator, p.revision
+         from progress p
+         left join lateral (select slug from reading_copies where book_id = p.book_id
+                            order by (state = 'ready') desc, created_at desc limit 1) c on true
+         where p.user_id = $1 order by p.book_id",
+    )
+    .bind(user)
+    .fetch_all(connection)
+    .await
+}
+
+/// Every bookmark of the user.
+///
+/// # Errors
+/// The database refused.
+pub async fn export_bookmarks(
+    connection: &mut PgConnection,
+    user: Uuid,
+) -> Result<Vec<ExportedBookmark>, sqlx::Error> {
+    sqlx::query_as(
+        "select id, book_id, anchor, anchored_version, anchor_state, label
+         from bookmarks where user_id = $1 order by book_id, created_at, id",
+    )
+    .bind(user)
+    .fetch_all(connection)
+    .await
+}

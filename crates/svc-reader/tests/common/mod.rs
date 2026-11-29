@@ -115,11 +115,14 @@ pub fn package_dir() -> Result<(PackageStore, PathBuf), Failure> {
 
 /// The router with identity at `base`, packages in `packages`, and the gateway's key.
 pub fn world(pool: PgPool, base: String, packages: PackageStore) -> Result<Router, Failure> {
-    let owner = KeyOwner {
-        service: ServiceName::parse("gateway")?,
-        id: KeyId(1),
-    };
-    let ring = KeyRing::default().with(owner, key()?);
+    let mut ring = KeyRing::default();
+    for service in ["gateway", "catalog", "notify"] {
+        let owner = KeyOwner {
+            service: ServiceName::parse(service)?,
+            id: KeyId(1),
+        };
+        ring = ring.with(owner, key()?);
+    }
     let issuer = TokenIssuer::new(ServiceName::parse("reader")?, KeyId(1), key()?);
     Ok(routes(SignedIn {
         pool,
@@ -133,8 +136,8 @@ pub fn world(pool: PgPool, base: String, packages: PackageStore) -> Result<Route
     }))
 }
 
-fn gateway_token() -> Result<String, Failure> {
-    let issuer = TokenIssuer::new(ServiceName::parse("gateway")?, KeyId(1), key()?);
+fn service_token(from: &str) -> Result<String, Failure> {
+    let issuer = TokenIssuer::new(ServiceName::parse(from)?, KeyId(1), key()?);
     let reader = ServiceName::parse("reader")?;
     let token = issuer
         .issue(IssueRequest {
@@ -149,14 +152,20 @@ fn gateway_token() -> Result<String, Failure> {
 /// Who is calling: the gateway's token, a stamped user, and extra headers.
 #[derive(Clone, Copy)]
 pub struct Asker<'a> {
+    /// The service that signs the token.
+    pub from: &'a str,
     pub token: bool,
+    /// The request body.
+    pub body: &'a str,
     pub user: Option<&'a str>,
     pub extra: &'a [(&'a str, &'a str)],
 }
 
 /// The usual signed-in caller: the gateway's token and the test user.
 pub const SIGNED_IN: Asker<'static> = Asker {
+    from: "gateway",
     token: true,
+    body: "",
     user: Some(USER),
     extra: &[],
 };
@@ -195,7 +204,10 @@ pub async fn send(
 ) -> Result<Answered, Failure> {
     let mut request = Request::builder().method(method).uri(path);
     if caller.token {
-        request = request.header(AUTHORIZATION, format!("Service {}", gateway_token()?));
+        request = request.header(
+            AUTHORIZATION,
+            format!("Service {}", service_token(caller.from)?),
+        );
     }
     if let Some(user) = caller.user {
         request = request.header("x-user-id", user);
@@ -203,7 +215,10 @@ pub async fn send(
     for (name, value) in caller.extra {
         request = request.header(*name, *value);
     }
-    let response = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(caller.body.to_owned()))?)
+        .await?;
     let (parts, body) = response.into_parts();
     let bytes = axum::body::to_bytes(body, 64 << 20).await?.to_vec();
     Ok(Answered {

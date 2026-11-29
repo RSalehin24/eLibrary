@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -10,6 +11,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::personal::{self, Recent, scoped};
+use crate::preferences::{self, NewPreferences, Preferences};
 use crate::reply::{Failure, private_json};
 use crate::signed_in::{SignedIn, viewer};
 
@@ -97,4 +99,57 @@ pub(crate) async fn delete_bookmark_route(
     } else {
         Err(Failure::NotFound)
     }
+}
+
+#[derive(Serialize)]
+struct Export {
+    progress: Vec<personal::ExportedProgress>,
+    bookmarks: Vec<personal::ExportedBookmark>,
+    preferences: Preferences,
+}
+
+/// `GET /api/reader/me/export`: all of the user's own reading data, and nothing else's.
+pub(crate) async fn export_route(
+    State(signed): State<Arc<SignedIn>>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let user = viewer(&headers, &signed)?;
+    let mut transaction = scoped(&signed.pool, user).await?;
+    let export = Export {
+        progress: personal::export_progress(&mut transaction, user).await?,
+        bookmarks: personal::export_bookmarks(&mut transaction, user).await?,
+        preferences: preferences::load(&mut transaction, user).await?,
+    };
+    transaction.commit().await?;
+    Ok(private_json(StatusCode::OK, &export))
+}
+
+/// `GET /api/reader/me/preferences`: the saved preferences, or the defaults (revision 0).
+pub(crate) async fn preferences_route(
+    State(signed): State<Arc<SignedIn>>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let user = viewer(&headers, &signed)?;
+    let mut transaction = scoped(&signed.pool, user).await?;
+    let found = preferences::load(&mut transaction, user).await?;
+    transaction.commit().await?;
+    Ok(private_json(StatusCode::OK, &found))
+}
+
+/// `PUT /api/reader/me/preferences`: replaces the preferences.
+pub(crate) async fn save_preferences_route(
+    State(signed): State<Arc<SignedIn>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    let user = viewer(&headers, &signed)?;
+    let new: NewPreferences =
+        serde_json::from_slice(&body).map_err(|_| Failure::Invalid("body"))?;
+    if let Some(field) = new.invalid_field() {
+        return Err(Failure::Invalid(field));
+    }
+    let mut transaction = scoped(&signed.pool, user).await?;
+    let saved = preferences::save(&mut transaction, user, (&new, signed.clock.now())).await?;
+    transaction.commit().await?;
+    Ok(private_json(StatusCode::OK, &saved))
 }

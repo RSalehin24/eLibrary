@@ -17,8 +17,11 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
+use crate::internal::copies_route;
 use crate::package_store::PackageStore;
-use crate::personal_routes::{delete_bookmark_route, progress_route};
+use crate::personal_routes::{
+    delete_bookmark_route, export_route, preferences_route, progress_route, save_preferences_route,
+};
 use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
 
@@ -43,13 +46,19 @@ pub fn routes(signed: SignedIn) -> Router {
         .route("/api/reader/books/{slug}/copy", get(copy_route))
         .route("/api/reader/books/{slug}/open", post(open_route))
         .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
+        .route("/internal/copies", get(copies_route))
         .route("/api/reader/me/progress", get(progress_route))
+        .route("/api/reader/me/export", get(export_route))
+        .route(
+            "/api/reader/me/preferences",
+            get(preferences_route).put(save_preferences_route),
+        )
         .route("/api/reader/bookmarks/{id}", delete(delete_bookmark_route))
         .with_state(Arc::new(signed))
 }
 
-/// The user the gateway vouches for: a valid gateway token and a stamped user id.
-pub(crate) fn viewer(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
+/// The service that sent a valid service token addressed to the reader.
+pub(crate) fn caller_of(headers: &HeaderMap, signed: &SignedIn) -> Result<String, Failure> {
     let token = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -59,7 +68,12 @@ pub(crate) fn viewer(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Fai
         .verifier
         .verify(token, signed.clock.now())
         .map_err(|_| Failure::ServiceToken)?;
-    if caller.as_str() != GATEWAY {
+    Ok(caller.as_str().to_owned())
+}
+
+/// The user the gateway vouches for: a valid gateway token and a stamped user id.
+pub(crate) fn viewer(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
+    if caller_of(headers, signed)? != GATEWAY {
         return Err(Failure::ServiceToken);
     }
     headers
