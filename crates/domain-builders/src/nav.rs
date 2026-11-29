@@ -22,7 +22,13 @@ pub struct NavMeta {
 /// section id alone, so it is stable across rebuilds.
 #[must_use]
 pub fn page_href(page: SectionId) -> String {
-    format!("text/{page}.xhtml")
+    format!("text/{}", page_file(page))
+}
+
+/// The page's file name inside `text/`, for links from one page to another.
+#[must_use]
+pub fn page_file(page: SectionId) -> String {
+    format!("{page}.xhtml")
 }
 
 /// The depth each entry is written at: never less than 1 and never more than one below the

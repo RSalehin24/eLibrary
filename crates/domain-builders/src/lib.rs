@@ -3,13 +3,15 @@
 //! are rendered from the one `Navigation` value so the nav document and the NCX cannot disagree
 //! (INV-ING-015).
 
+mod assemble;
 mod nav;
 mod opf;
 mod package;
 mod pages;
 mod xml;
 
-pub use nav::{NavMeta, nav_xhtml, ncx, page_href};
+pub use assemble::{BookMeta, BuildError, BuildInput, Cover, Font, Labels, assemble};
+pub use nav::{NavMeta, nav_xhtml, ncx, page_file, page_href};
 pub use opf::{
     Contributor, ManifestItem, OpfError, OpfMeta, Role, Series, container_xml, identifier, opf,
 };

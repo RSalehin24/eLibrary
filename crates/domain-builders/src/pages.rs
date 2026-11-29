@@ -8,7 +8,7 @@ use domain_document::{Block, BlockKind};
 use domain_structure::{NavItem, Part};
 use domain_text::{DisplayText, ExactKey};
 
-use crate::nav::page_href;
+use crate::nav::page_file;
 use crate::xml::escape;
 
 /// Language and stylesheet every page shares.
@@ -73,7 +73,7 @@ fn contents_row(item: &NavItem) -> String {
         "<li class=\"depth-",
         &item.depth.to_string(),
         "\"><a href=\"",
-        &escape(&page_href(item.target)),
+        &escape(&page_file(item.target)),
         "\">",
         &escape(item.title.as_str()),
         "</a></li>",
