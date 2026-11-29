@@ -184,6 +184,16 @@ def stop_session(cur: dict) -> None:
     log(f"stopped session {short}")
 
 
+def own_scope(n: int) -> list[str]:
+    """D-122: under the timer's one-shot service, `claude --bg` may start the background daemon inside
+    the service's control group, and systemd kills it when the tick ends (session 206001e1 died so).
+    A transient user scope gives the daemon its own control group that outlives the tick."""
+    if not os.environ.get("INVOCATION_ID") or not shutil.which("systemd-run"):
+        return []
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+            f"--unit=elibrary-claude-{n}-{int(now())}"]
+
+
 def launch(resume_sid: str | None = None) -> None:
     state = read_json(STATE / "counters.json", {"n": 0, "launches": []})
     state["n"] += 1
@@ -192,7 +202,7 @@ def launch(resume_sid: str | None = None) -> None:
         cmd = [claude_bin(), "--bg", "--resume", resume_sid, "--permission-mode", "auto", RESUME_PROMPT]
     else:
         cmd = [claude_bin(), "--bg", "-n", f"eLibrary autopilot {n}", "--permission-mode", "auto", NEW_PROMPT]
-    r = run(cmd, cwd=PROJECT)
+    r = run(own_scope(n) + cmd, cwd=PROJECT)
     m = re.search(r"backgrounded\s*·\s*([0-9a-f]{8})", r.stdout + r.stderr)
     if not m:
         pause(f"could not start a Claude session: {(r.stdout + r.stderr).strip()[-300:]}")
