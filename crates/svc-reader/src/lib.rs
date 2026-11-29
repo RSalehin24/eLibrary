@@ -5,6 +5,13 @@ use sqlx::migrate::Migrator;
 
 pub mod config;
 mod copies;
+pub mod epub;
+pub mod epub_error;
+pub mod epub_opf;
+mod epub_path;
+pub mod epub_toc;
+pub(crate) mod epub_xml;
+pub mod epub_zip;
 pub mod events;
 pub mod runner;
 

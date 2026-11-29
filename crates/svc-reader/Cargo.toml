@@ -18,6 +18,7 @@ platform-obs = { version = "0.1.0", path = "../platform-obs" }
 platform-service-token = { path = "../platform-service-token" }
 platform-startup = { version = "0.1.0", path = "../platform-startup" }
 platform-time = { path = "../platform-time" }
+quick-xml = "0.42.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "time", "uuid", "json"] }
@@ -25,6 +26,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1.44"
 uuid = "1.29.3"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 platform-testkit = { path = "../platform-testkit" }
