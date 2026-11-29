@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::retry::{ErrorClass, Next, decide};
 
 /// What a job does (the `jobs.kind` values).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Scrape,
     Curate,

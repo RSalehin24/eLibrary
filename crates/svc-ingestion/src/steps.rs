@@ -8,6 +8,7 @@ use platform_time::Instant;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::attempts;
 use crate::queue::{
     Failed, Failure, Job, JobError, Kind, NewJob, Reaped, ReapedJob, Settled, abandon,
     acknowledge_cancel, complete, enqueue, fail, reap,
@@ -266,6 +267,8 @@ pub async fn reap_expired(
     stamp: Stamp<'_>,
 ) -> Result<ReapOutcome, RequestError> {
     let reaped = reap(conn, stamp.now).await?;
+    let ids: Vec<Uuid> = reaped.jobs.iter().map(|job| job.id).collect();
+    attempts::lose(conn, &ids, stamp.now).await?;
     let mut skipped = Vec::new();
     for job in &reaped.jobs {
         skipped.extend(move_request(conn, stamp, job).await?);
