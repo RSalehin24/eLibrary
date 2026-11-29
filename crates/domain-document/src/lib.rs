@@ -4,9 +4,14 @@
 
 mod block;
 mod ledger;
+mod tree;
 
 pub use block::{
     Block, BlockId, BlockKind, ChromeBlock, ChromeReason, HeadingLevel, Marks, Origin, Page,
     PageRef,
 };
 pub use ledger::{ConservationFailure, Ledger, LedgerError, Location, ReasonCode};
+pub use tree::{
+    Confidence, EmptyReason, Evidence, FrontKind, FrontSlot, MAX_DEPTH, MAX_NODES, Node,
+    SectionKind, SectionTree, SourceRef, TocPolicy, TreeIssue,
+};

@@ -468,6 +468,7 @@ dependencies = [
  "domain-text",
  "proptest",
  "sha2",
+ "thiserror",
  "uuid",
 ]
 

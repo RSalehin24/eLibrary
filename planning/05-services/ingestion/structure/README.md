@@ -67,3 +67,7 @@ The tree is placed into the fixed page order ([builder](../builder/README.md)): 
 ## Where it runs
 
 The `curate` job runs this stage as a pure function of the scrape manifest and the ruleset ([orchestration](../orchestration/README.md)); its output is part of the curated document. Titles compared with the catalog use `exact_key` only; the loose key never changes a tree.
+
+## As built (`domain-document`, 2026-11-29)
+
+`SectionTree`, `Node`, `FrontSlot`, `SourceRef` (`Toc{path}` or `Inferred{boundary_hash}`), `Evidence`, `Confidence` and `EmptyReason` exist as pure types. `SectionTree::validate` returns every `TreeIssue` (empty when sound): depth above 6, more than 5,000 nodes, a repeated section id, a block that is the own block of two places, a leaf with no blocks and no `EmptyReason`, an inferred node with no evidence. `reading_order` lists front pages, then the body (a parent's own blocks before its children), then the back matter. `place_in(&mut Ledger)` places every block at its section and position, so the conservation check runs on the tree itself. Traversal is iterative and stops at 5,001 nodes. The shape classifier, Type A and Type B builders and the TOC and navigation producers are not built yet.

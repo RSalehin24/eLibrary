@@ -14,6 +14,7 @@ contracts-ids = { path = "../contracts-ids" }
 domain-html = { path = "../domain-html" }
 domain-text = { path = "../domain-text" }
 sha2 = "0.11.1"
+thiserror = "2.0.21"
 
 [dev-dependencies]
 proptest = "1.12.0"

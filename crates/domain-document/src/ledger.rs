@@ -29,13 +29,16 @@ pub enum ReasonCode {
 }
 
 /// Why a ledger entry was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LedgerError {
     /// The id appears twice in the input.
+    #[error("block {0} appears twice in the input")]
     DuplicateInput(BlockId),
     /// The id is not an input block.
+    #[error("block {0} is not an input block")]
     UnknownBlock(BlockId),
     /// The block was already placed or dropped.
+    #[error("block {0} is already accounted for")]
     AlreadyAccounted(BlockId),
 }
 
