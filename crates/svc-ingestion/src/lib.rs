@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod queue;
 pub mod requests;
 pub mod retry;
+pub mod ruleset;
 pub mod runner;
 pub mod steps;
 pub mod transition;
