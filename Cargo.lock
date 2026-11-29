@@ -481,6 +481,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-parse"
+version = "0.1.0"
+dependencies = [
+ "html5ever",
+]
+
+[[package]]
 name = "domain-structure"
 version = "0.1.0"
 dependencies = [
