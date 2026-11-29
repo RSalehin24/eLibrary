@@ -460,6 +460,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-document"
+version = "0.1.0"
+dependencies = [
+ "contracts-ids",
+ "domain-html",
+ "domain-text",
+ "proptest",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "domain-html"
 version = "0.1.0"
 dependencies = [

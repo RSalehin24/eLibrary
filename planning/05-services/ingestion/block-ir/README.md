@@ -46,3 +46,7 @@ assert input == placed.keys + dropped.keys          // checked after every stage
 ## Text layer
 
 The concatenated `text` of a section's blocks (with `\n` between blocks) is the normalized text layer stored in the curated document with a hash. It is used for diffs and for the reader's optional in-book search; the reader re-derives its own anchors from the EPUB (anchors are a reader concern, not an ingestion output).
+
+## As built (`crates/domain-document`, 2026-11-29)
+
+Pure crate (no I/O), depending on `domain-text`, `domain-html`, `contracts-ids` and `sha2`. `BlockId` is the first 16 bytes of a SHA-256 over page hash, DOM path and ordinal (separated by a zero byte), `BlockId::split(line)` gives the id of a line of a split block, `Origin::block_id` is the only way `Block::new` sets an id. `Marks` is a set of `Mark` values (strong_only, has_break, has_link, all_caps, ends_with_danda, has_nbsp). `Ledger::from_input` refuses a repeated id, `place` and `drop_block` refuse an unknown or already accounted block, and `verify` reports blocks that are missing and drops `DuplicateOf(target)` whose target is not placed; `Location` is a `SectionId` and an index. Property tests: any split into placed and dropped verifies, and leaving out any one block is always reported. The HTML parser to blocks, the section tree and the classifier are not built yet (the parser needs a tree builder on `html5ever`, which is approved; `markup5ever_rcdom` is not in the register).
