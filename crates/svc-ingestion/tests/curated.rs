@@ -1,0 +1,128 @@
+//! The curated document: deterministic bytes, a stable hash and the expected content.
+
+use std::collections::BTreeMap;
+
+use contracts_ids::BookId;
+use domain_classify::{BackLexicons, Hints, Lexicons, Params};
+use domain_compose::{
+    BookFacts, Composed, LeafState, Manifest, PageEntry, Rules, compose, validate,
+};
+use domain_document::Confidence;
+use domain_parse::ExtractRules;
+use domain_ruleset::Lexicon;
+use domain_structure::{TocEntry, TocRules};
+use domain_text::DisplayText;
+use serde_json::Value;
+use svc_ingestion::curated::write;
+use uuid::Uuid;
+
+type Failure = Box<dyn std::error::Error>;
+
+fn lex(text: &str) -> Result<Lexicon, Failure> {
+    Lexicon::parse("t", text).map_err(|e| format!("{e:?}").into())
+}
+
+fn others(i: usize, n: usize) -> DisplayText {
+    DisplayText::new(&format!("অন্যান্য {}/{}", i + 1, n))
+}
+
+fn rules(unnamed: &dyn Fn(usize, usize) -> DisplayText) -> Result<Rules<'_>, Failure> {
+    Ok(Rules {
+        toc: TocRules {
+            chapter_prefixes: vec!["/lessons/".to_owned()],
+            cross_reference_prefixes: Vec::new(),
+        },
+        extract: ExtractRules {
+            content_class: Some("entry-content".to_owned()),
+            chrome_classes: Vec::new(),
+        },
+        front: Lexicons {
+            dedication_markers: lex("উৎসর্গ\n")?,
+            info_keys: lex("লেখক\n")?,
+            front_headings: lex("ভূমিকা\n")?,
+            chrome_phrases: lex("শেয়ার করুন\n")?,
+        },
+        back: BackLexicons {
+            back_headings: lex("লেখক পরিচিতি\n")?,
+            chrome_phrases: lex("শেয়ার করুন\n")?,
+        },
+        params: Params::default(),
+        unnamed_back: unnamed,
+        back_confidence: Confidence::new(1.0).ok_or("c")?,
+    })
+}
+
+fn composed(chapter: &str) -> Result<Composed, Failure> {
+    let unnamed: &dyn Fn(usize, usize) -> DisplayText = &others;
+    let rules = rules(unnamed)?;
+    let entry = |p: &str| PageEntry {
+        url_key: p.to_owned(),
+        sha256: "h".to_owned(),
+        state: LeafState::Text,
+    };
+    let manifest = Manifest {
+        book: BookId::from_uuid(Uuid::from_u128(5)),
+        landing: entry("/books/b/"),
+        toc: vec![TocEntry {
+            path: "/lessons/a/".to_owned(),
+            title: DisplayText::new("এক"),
+            depth: 0,
+        }],
+        pages: vec![entry("/lessons/a/")],
+        hints: Hints::default(),
+    };
+    let pages: BTreeMap<&str, String> = BTreeMap::from([
+        (
+            "/books/b/",
+            "<div class=\"entry-content\"><p>লেখক: রহিম</p></div>".to_owned(),
+        ),
+        (
+            "/lessons/a/",
+            format!("<div class=\"entry-content\"><p>{chapter}</p></div>"),
+        ),
+    ]);
+    let mut load = |e: &PageEntry| pages.get(e.url_key.as_str()).cloned();
+    Ok(compose(&manifest, &rules, &mut load)?)
+}
+
+fn document(chapter: &str) -> Result<svc_ingestion::curated::Curated, Failure> {
+    let done = composed(chapter)?;
+    let facts = BookFacts::default();
+    let verdict = validate(&done, &facts, true);
+    Ok(write(&done, (&facts, &verdict), "rulesethash")?)
+}
+
+#[test]
+fn the_same_inputs_give_the_same_bytes_and_hash() -> Result<(), Failure> {
+    let (a, b) = (document("প্রথম")?, document("প্রথম")?);
+    assert_eq!(a, b);
+    assert_eq!(a.hash.len(), 64);
+    Ok(())
+}
+
+#[test]
+fn a_changed_text_changes_the_hash() -> Result<(), Failure> {
+    assert_ne!(document("প্রথম")?.hash, document("দ্বিতীয়")?.hash);
+    Ok(())
+}
+
+#[test]
+fn the_document_holds_the_tree_blocks_and_validation() -> Result<(), Failure> {
+    let doc: Value = serde_json::from_slice(&document("প্রথম")?.bytes)?;
+    let at = |p: &str| doc.pointer(p).cloned();
+    assert_eq!(at("/version"), Some(Value::from(1)));
+    assert_eq!(at("/ruleset_hash"), Some(Value::from("rulesethash")));
+    assert_eq!(at("/body/0/source/toc"), Some(Value::from("/lessons/a/")));
+    let blocks = doc
+        .pointer("/blocks")
+        .and_then(Value::as_array)
+        .ok_or("blocks")?;
+    assert!(
+        blocks
+            .iter()
+            .any(|b| b.get("text") == Some(&Value::from("প্রথম")))
+    );
+    assert_eq!(at("/completeness/fetched"), Some(Value::from(1)));
+    assert_eq!(at("/validation/status"), Some(Value::from("NeedsReview")));
+    Ok(())
+}
