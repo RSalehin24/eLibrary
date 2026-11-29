@@ -165,6 +165,7 @@ async fn hold_off_sweep(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<(), PublishE
 /// The version row and everything that hangs off it, then the pointer switch.
 async fn write_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
     insert_version(tx, draft).await?;
+    crate::metadata::apply_overrides(tx, (draft.call.book_id, draft.version_id)).await?;
     insert_assets(tx, draft).await?;
     insert_credits(tx, draft.version_id, &draft.call.intake.credits).await?;
     insert_history(tx, draft).await?;

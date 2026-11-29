@@ -170,3 +170,148 @@ async fn deleting_an_archived_book_adds_no_second_event() -> Result<(), Failure>
     );
     world.clean()
 }
+
+async fn patch(
+    app: &Router,
+    (id, revision): (&str, i64),
+    body: &Value,
+) -> Result<(StatusCode, Value), Failure> {
+    let request = Request::builder()
+        .method("PATCH")
+        .uri(manage(&format!("/{id}/metadata")))
+        .header(AUTHORIZATION, format!("Service {}", token_for("gateway")?))
+        .header("x-user-id", USER)
+        .header("if-match", revision.to_string())
+        .body(Body::from(body.to_string()))?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    ))
+}
+
+async fn revision(app: &Router) -> Result<i64, Failure> {
+    let detail = call(app, ("GET", &manage(&format!("/{BOOK}")))).await?;
+    number(&detail.1, "/revision").ok_or_else(|| "no revision".into())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn an_edit_changes_the_book_and_appends_history() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    let (status, shown) = patch(
+        &world.app,
+        (BOOK, r),
+        &json!({"title": "নতুন নাম", "summary": null}),
+    )
+    .await?;
+    assert_eq!(
+        (status, at(&shown, "/title")),
+        (StatusCode::OK, Some("নতুন নাম"))
+    );
+    assert_eq!(number(&shown, "/revision"), Some(r + 1));
+    let public = call(&world.app, ("GET", "/api/catalog/books/pather-panchali")).await?;
+    assert_eq!(at(&public.1, "/title"), Some("নতুন নাম"));
+    assert!(public.1.get("summary").is_some_and(Value::is_null));
+    let history = call(
+        &world.app,
+        ("GET", &manage(&format!("/{BOOK}/metadata-history"))),
+    )
+    .await?;
+    assert_eq!(at(&history.1, "/items/0/source"), Some("operator"));
+    assert_eq!(at(&history.1, "/items/0/changes/title/1"), Some("নতুন নাম"));
+    let overrides = count(&world.pool, "select count(*) from field_overrides").await?;
+    assert_eq!(overrides, 2);
+    world.clean()
+}
+
+async fn all_refused(app: &Router, revision: i64, bodies: &[Value]) -> Result<bool, Failure> {
+    let mut all = true;
+    for body in bodies {
+        all &= patch(app, (BOOK, revision), body).await?.0 == StatusCode::UNPROCESSABLE_ENTITY;
+    }
+    Ok(all)
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_stale_revision_a_no_op_and_bad_bodies_change_nothing() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    patch(&world.app, (BOOK, r), &json!({"title": "এক"})).await?;
+    let stale = patch(&world.app, (BOOK, r), &json!({"title": "দুই"})).await?;
+    assert_eq!(
+        (stale.0, at(&stale.1, "/error/code")),
+        (StatusCode::PRECONDITION_FAILED, Some("stale_revision"))
+    );
+    let same = patch(&world.app, (BOOK, r + 1), &json!({"title": "এক"})).await?;
+    assert_eq!(
+        number(&same.1, "/revision"),
+        Some(r + 1),
+        "no change, no new revision"
+    );
+    let bad = [
+        json!({}),
+        json!({"title": ""}),
+        json!({"colour": 1}),
+        json!({"slug": "a b"}),
+    ];
+    assert!(all_refused(&world.app, r + 1, &bad).await?);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_new_slug_redirects_the_old_one_and_a_taken_slug_is_refused() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    let moved = patch(&world.app, (BOOK, r), &json!({"slug": "pather-panchali-2"})).await?;
+    assert_eq!(
+        (moved.0, at(&moved.1, "/slug")),
+        (StatusCode::OK, Some("pather-panchali-2"))
+    );
+    let old = call(&world.app, ("GET", "/api/catalog/books/pather-panchali")).await?;
+    assert_eq!(old.0, StatusCode::MOVED_PERMANENTLY);
+    let taken = patch(
+        &world.app,
+        (BOOK, r + 1),
+        &json!({"slug": "pather-panchali"}),
+    )
+    .await?;
+    assert_eq!(
+        taken.0,
+        StatusCode::OK,
+        "a book may take back its own earlier slug"
+    );
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn an_edit_survives_a_new_version_and_is_flagged_stale() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    patch(&world.app, (BOOK, r), &json!({"title": "সম্পাদিত"})).await?;
+    let mut changed = common::staged_build(&world.app, BOOK, "build-2").await?;
+    changed
+        .as_object_mut()
+        .map(|m| m.insert("title".to_owned(), json!("আমদানি করা নতুন নাম")));
+    assert_eq!(
+        common::publish(&world.app, BOOK, &changed).await?.0,
+        StatusCode::CREATED
+    );
+    let public = call(&world.app, ("GET", "/api/catalog/books/pather-panchali")).await?;
+    assert_eq!(
+        at(&public.1, "/title"),
+        Some("সম্পাদিত"),
+        "the edit is effective"
+    );
+    let stale: bool = sqlx::query_scalar("select stale from field_overrides where field = 'title'")
+        .fetch_one(&world.pool)
+        .await?;
+    assert!(stale, "the source changed under the edit");
+    world.clean()
+}

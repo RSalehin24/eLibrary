@@ -23,6 +23,7 @@ mod kindle;
 mod kindle_requests;
 mod manage;
 mod matching;
+mod metadata;
 mod outbox;
 pub mod preview;
 mod publish;

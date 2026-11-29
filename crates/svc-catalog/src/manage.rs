@@ -38,10 +38,18 @@ pub(crate) fn routes() -> axum::Router<Arc<SignedIn>> {
             "/api/catalog/manage/books/{id}/archive",
             post(archive_route),
         )
+        .route(
+            "/api/catalog/manage/books/{id}/metadata",
+            axum::routing::patch(crate::metadata::patch_route),
+        )
+        .route(
+            "/api/catalog/manage/books/{id}/metadata-history",
+            get(crate::metadata::history_route),
+        )
 }
 
 /// The operator the gateway vouches for: `viewer`, and identity allows `manage_catalog`.
-async fn operator(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
+pub(crate) async fn operator(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
     let user = viewer(headers, signed)?;
     match signed
         .identity
@@ -397,7 +405,7 @@ async fn delete_route(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn one(pool: &PgPool, id: Uuid) -> Result<Response, Failure> {
+pub(crate) async fn one(pool: &PgPool, id: Uuid) -> Result<Response, Failure> {
     let sql = format!("{BOOK} where b.id = $1");
     let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)

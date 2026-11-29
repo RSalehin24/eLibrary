@@ -12,6 +12,10 @@ use serde::Serialize;
 const PUBLIC_CACHE: &str = "public, max-age=60";
 const PRIVATE_CACHE: &str = "private, no-store";
 const PEER_RETRY_SECONDS: u64 = 5;
+const STALE: (CommonErrorCode, &str) = (
+    CommonErrorCode::StaleRevision,
+    "The book changed since you read it; reload and try again.",
+);
 const NO_BOOK: (CommonErrorCode, &str) = (CommonErrorCode::NotFound, "There is no such book.");
 const BROKEN: (CommonErrorCode, &str) = (CommonErrorCode::InternalError, "Something went wrong.");
 
@@ -44,6 +48,8 @@ pub(crate) enum Failure {
     RateLimited(u64),
     /// The `Idempotency-Key` was used before with another request.
     IdempotencyConflict,
+    /// `If-Match` names a revision that is not the book's current one.
+    StaleRevision,
     Internal,
 }
 
@@ -132,6 +138,7 @@ impl IntoResponse for Failure {
             | Self::Unauthenticated
             | Self::Forbidden
             | Self::IdempotencyConflict
+            | Self::StaleRevision
             | Self::Internal => self.plain(),
         }
     }
@@ -165,6 +172,7 @@ impl Failure {
                 CommonErrorCode::IdempotencyConflict,
                 "The Idempotency-Key was used with another request.",
             ),
+            Self::StaleRevision => STALE,
             // why: `Invalid` and `Catalog` carry their own envelope in `into_response`.
             Self::Invalid(_) | Self::Catalog(_) | Self::Internal => BROKEN,
         };
