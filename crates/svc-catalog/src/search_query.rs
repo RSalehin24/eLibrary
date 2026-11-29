@@ -7,6 +7,7 @@ use domain_text::{ExactKey, FuzzyKey};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
+use crate::facets::{Filters, bind, predicate};
 use crate::store::{Card, cards_of};
 
 /// Most terms of a query; more are ignored.
@@ -89,7 +90,10 @@ pub(crate) struct SearchPage {
     pub(crate) next: Option<Cursor>,
 }
 
-const HITS: &str = "with hits as (
+/// The query text; the facet predicate is built from constants, so the string is safe.
+fn hits_sql() -> String {
+    format!(
+        "with hits as (
     select d.book_id, v.slug, d.version_id, v.title, v.summary,
            round((ts_rank_cd(d.doc, e.q) + 0.4 * ts_rank_cd(d.loose_doc, l.q)
                   + case when d.title_exact_key = $3 then 1.0 else 0.0 end)::numeric, 6) as rank
@@ -97,10 +101,13 @@ const HITS: &str = "with hits as (
       join visible_books v on v.book_id = d.book_id
       cross join (select to_tsquery('simple', $1) as q) e
       cross join (select to_tsquery('simple', $2) as q) l
-     where d.doc @@ e.q or d.loose_doc @@ l.q)
+     where (d.doc @@ e.q or d.loose_doc @@ l.q) and {})
  select book_id, slug, version_id, title, summary, rank::text as rank_text from hits
   where $4::numeric is null or rank < $4::numeric or (rank = $4::numeric and book_id > $5::uuid)
-  order by rank desc, book_id asc limit $6";
+  order by rank desc, book_id asc limit $6",
+        predicate(7)
+    )
+}
 
 /// One page of hits. `limit` is validated by the caller; one extra row tells whether more
 /// follow.
@@ -109,18 +116,17 @@ const HITS: &str = "with hits as (
 /// On a database error.
 pub(crate) async fn run(
     pool: &PgPool,
-    (query, after): (&Query, Option<&Cursor>),
+    (query, after, filters): (&Query, Option<&Cursor>, &Filters),
     limit: i64,
 ) -> Result<SearchPage, sqlx::Error> {
-    let rows = sqlx::query(HITS)
+    let sql = sqlx::query(sqlx::AssertSqlSafe(hits_sql()))
         .bind(&query.exact)
         .bind(&query.loose)
         .bind(&query.title_key)
         .bind(after.map(|c| c.rank.as_str()))
         .bind(after.map(|c| c.book_id))
-        .bind(limit + 1)
-        .fetch_all(pool)
-        .await?;
+        .bind(limit + 1);
+    let rows = bind(sql, filters).fetch_all(pool).await?;
     let keep = usize::try_from(limit).unwrap_or(0);
     let more = rows.len() > keep;
     let kept: Vec<&PgRow> = rows.iter().take(keep).collect();

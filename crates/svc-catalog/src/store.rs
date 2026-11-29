@@ -8,6 +8,7 @@ use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::blobs::BlobId;
+use crate::facets::{Filters, bind_if_any, predicate};
 use crate::slug::SlugParam;
 
 /// One credit as the public sees it.
@@ -106,24 +107,37 @@ fn cover_url(slug: &str) -> String {
     format!("/api/catalog/books/{slug}/cover")
 }
 
+/// The newest-first query; the facet predicate is built from constants, so the string is safe.
+fn list_sql(filtered: bool) -> String {
+    // why: browsing without a filter must not depend on the index being complete.
+    let facets = if filtered {
+        format!(
+            "exists (select 1 from search_docs d where d.book_id = visible_books.book_id and {})",
+            predicate(4)
+        )
+    } else {
+        "true".to_owned()
+    };
+    format!(
+        "select book_id, slug, version_id, title, summary, {MICROS} as micros from visible_books
+         where ($1::bigint is null
+            or (published_at, book_id) < ('epoch'::timestamptz + $1::bigint * interval '1 microsecond', $2::uuid))
+           and {facets}
+         order by published_at desc, book_id desc limit $3"
+    )
+}
+
 /// Newest first. `limit` is validated by the caller; one extra row tells whether more follow.
 pub(crate) async fn list(
     pool: &PgPool,
-    after: Option<Cursor>,
+    (after, filters): (Option<Cursor>, &Filters),
     limit: i64,
 ) -> Result<CardPage, sqlx::Error> {
-    let sql = format!(
-        "select book_id, slug, version_id, title, summary, {MICROS} as micros from visible_books
-         where $1::bigint is null
-            or (published_at, book_id) < ('epoch'::timestamptz + $1::bigint * interval '1 microsecond', $2::uuid)
-         order by published_at desc, book_id desc limit $3"
-    );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let query = sqlx::query(sqlx::AssertSqlSafe(list_sql(!filters.is_empty())))
         .bind(after.map(|cursor| cursor.micros))
         .bind(after.map(|cursor| cursor.book_id))
-        .bind(limit + 1)
-        .fetch_all(pool)
-        .await?;
+        .bind(limit + 1);
+    let rows = bind_if_any(query, filters).fetch_all(pool).await?;
     let more = i64::try_from(rows.len()).is_ok_and(|count| count > limit);
     let kept: Vec<&PgRow> = rows
         .iter()

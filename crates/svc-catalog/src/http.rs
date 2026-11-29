@@ -13,6 +13,7 @@ use platform_time::SystemClock;
 use sqlx::PgPool;
 
 use crate::blobs::BlobStore;
+use crate::facets::Filters;
 use crate::identity_link::IdentityLink;
 pub use crate::internal::Internal;
 use crate::internal::{self, peer_verifier};
@@ -24,16 +25,7 @@ use crate::store::{self, Cursor, Lookup};
 
 const DEFAULT_LIMIT: i64 = 24;
 const MAX_LIMIT: i64 = 100;
-const UNSUPPORTED: [&str; 8] = [
-    "writer",
-    "translator",
-    "editor",
-    "publisher",
-    "series",
-    "category",
-    "language",
-    "snapshot",
-];
+const UNSUPPORTED: [&str; 1] = ["snapshot"];
 
 #[derive(Clone)]
 struct AppState {
@@ -98,6 +90,7 @@ struct ListQuery {
     limit: i64,
     q: Option<String>,
     sort: Option<String>,
+    filters: Filters,
 }
 
 /// What the list route does: newest first, or a search.
@@ -112,6 +105,7 @@ fn parse_list(raw: Option<&str>) -> Result<(ListQuery, Plan), Failure> {
         limit: DEFAULT_LIMIT,
         q: None,
         sort: None,
+        filters: Filters::default(),
     };
     for pair in raw
         .unwrap_or_default()
@@ -131,6 +125,9 @@ fn apply(query: &mut ListQuery, name: &str, value: &str) -> Result<(), Failure> 
         "limit" => query.limit = parse_limit(value)?,
         "q" => query.q = Some(decode(value).ok_or(Failure::Invalid("q"))?),
         "sort" => query.sort = Some(value.to_owned()),
+        facet if Filters::is_facet(facet) => {
+            query.filters.add(facet, value).map_err(Failure::Invalid)?;
+        }
         other if UNSUPPORTED.contains(&other) => return Err(Failure::Invalid("q")),
         _ => {}
     }
@@ -205,15 +202,19 @@ async fn list_route(
     let (query, plan) = parse_list(raw.as_deref())?;
     match plan {
         Plan::Recent(after) => {
-            let page = store::list(&state.pool, after, query.limit).await?;
+            let page = store::list(&state.pool, (after, &query.filters), query.limit).await?;
             Ok(public_json(&Page {
                 items: page.cards,
                 next: page.next.map(Cursor::encode),
             }))
         }
         Plan::Search(search, after) => {
-            let page =
-                search_query::run(&state.pool, (&search, after.as_ref()), query.limit).await?;
+            let page = search_query::run(
+                &state.pool,
+                (&search, after.as_ref(), &query.filters),
+                query.limit,
+            )
+            .await?;
             Ok(public_json(&Page {
                 items: page.cards,
                 next: page.next.as_ref().map(SearchCursor::encode),

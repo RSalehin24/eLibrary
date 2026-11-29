@@ -8,6 +8,7 @@ mod blobs;
 pub mod cover;
 mod downloads;
 pub mod epub;
+mod facets;
 mod facts;
 mod files;
 pub mod http;

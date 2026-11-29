@@ -14,12 +14,13 @@ struct Source {
     subtitle: Option<String>,
     language: String,
     summary: Option<String>,
+    publisher: Option<Uuid>,
     published_at: sqlx::types::time::OffsetDateTime,
 }
 
 async fn visible(conn: &mut PgConnection, book: Uuid) -> Result<Option<Source>, sqlx::Error> {
     let row = sqlx::query(
-        "select version_id, title, subtitle, language, summary, published_at
+        "select version_id, title, subtitle, language, summary, publisher_agent_id, published_at
            from visible_books where book_id = $1",
     )
     .bind(book)
@@ -32,6 +33,7 @@ async fn visible(conn: &mut PgConnection, book: Uuid) -> Result<Option<Source>, 
             subtitle: row.try_get("subtitle")?,
             language: row.try_get("language")?,
             summary: row.try_get("summary")?,
+            publisher: row.try_get("publisher_agent_id")?,
             published_at: row.try_get("published_at")?,
         })
     })
@@ -62,13 +64,67 @@ fn keys(text: &str) -> (String, String) {
 
 const INSERT: &str = "insert into search_docs
     (book_id, version_id, doc, loose_doc, title_exact_key, title_sort, language, published_at,
-     normalizer_version)
+     normalizer_version, writers, translators, editors, publishers, series_ids, category_ids)
  values ($1, $2,
     setweight(to_tsvector('simple', $3), 'A') || setweight(to_tsvector('simple', $4), 'A')
       || setweight(to_tsvector('simple', $5), 'B') || setweight(to_tsvector('simple', $6), 'D'),
     setweight(to_tsvector('simple', $7), 'A') || setweight(to_tsvector('simple', $8), 'A')
       || setweight(to_tsvector('simple', $9), 'B') || setweight(to_tsvector('simple', $10), 'D'),
-    $3, $11, $12, $13, $14)";
+    $3, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)";
+
+/// The ids a filter can match, by facet.
+#[derive(Default)]
+struct Facets {
+    writers: Vec<Uuid>,
+    translators: Vec<Uuid>,
+    editors: Vec<Uuid>,
+    publishers: Vec<Uuid>,
+    series: Vec<Uuid>,
+    categories: Vec<Uuid>,
+}
+
+async fn credit_ids(
+    conn: &mut PgConnection,
+    version: Uuid,
+) -> Result<Vec<(String, Uuid)>, sqlx::Error> {
+    sqlx::query_as(
+        "select c.role, coalesce(a.merged_into, c.agent_id) from credits c
+           join agents a on a.id = c.agent_id where c.version_id = $1 and c.agent_id is not null",
+    )
+    .bind(version)
+    .fetch_all(conn)
+    .await
+}
+
+fn with_role(credits: &[(String, Uuid)], role: &str) -> Vec<Uuid> {
+    let named = credits.iter().filter(|(r, _)| r == role);
+    named.map(|(_, id)| *id).collect()
+}
+
+async fn facets_of(conn: &mut PgConnection, source: &Source) -> Result<Facets, sqlx::Error> {
+    let credits = credit_ids(conn, source.version_id).await?;
+    let series = sqlx::query_scalar("select series_id from version_series where version_id = $1")
+        .bind(source.version_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let categories =
+        sqlx::query_scalar("select category_id from version_categories where version_id = $1")
+            .bind(source.version_id)
+            .fetch_all(conn)
+            .await?;
+    Ok(Facets {
+        writers: with_role(&credits, "writer"),
+        translators: with_role(&credits, "translator"),
+        editors: with_role(&credits, "editor"),
+        publishers: source
+            .publisher
+            .into_iter()
+            .chain(with_role(&credits, "publisher"))
+            .collect(),
+        series,
+        categories,
+    })
+}
 
 /// The keys of each field: exact and loose.
 struct Terms {
@@ -98,7 +154,7 @@ fn sort_key(title: &str, fallback: &str) -> Vec<u8> {
 async fn insert(
     conn: &mut PgConnection,
     (book, source): (Uuid, &Source),
-    terms: &Terms,
+    (terms, facets): (&Terms, &Facets),
 ) -> Result<(), sqlx::Error> {
     sqlx::query(INSERT)
         .bind(book)
@@ -115,6 +171,12 @@ async fn insert(
         .bind(&source.language)
         .bind(source.published_at)
         .bind(i32::try_from(NORMALIZER_VERSION).unwrap_or(1))
+        .bind(&facets.writers)
+        .bind(&facets.translators)
+        .bind(&facets.editors)
+        .bind(&facets.publishers)
+        .bind(&facets.series)
+        .bind(&facets.categories)
         .execute(conn)
         .await?;
     Ok(())
@@ -135,7 +197,8 @@ pub(crate) async fn reindex(conn: &mut PgConnection, book: Uuid) -> Result<(), s
     };
     let names = names(conn, source.version_id).await?.join(" ");
     let terms = terms_of(&source, &names);
-    insert(conn, (book, &source), &terms).await
+    let facets = facets_of(conn, &source).await?;
+    insert(conn, (book, &source), (&terms, &facets)).await
 }
 
 /// Books whose row is missing, points at another version or was made with another normalizer,

@@ -202,3 +202,53 @@ async fn the_reconciler_restores_a_drifted_index_and_drops_a_hidden_book() -> Re
     assert_eq!(rows, 1);
     Ok(())
 }
+
+async fn writer_id(pool: &PgPool, name: &str) -> Result<String, Failure> {
+    let id: uuid::Uuid = sqlx::query_scalar("select id from agents where display_name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await?;
+    Ok(id.to_string())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn facets_filter_the_newest_list_and_a_search_alike() -> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    two_books(&app).await?;
+    let first = writer_id(&pool, "বিভূতিভূষণ বন্দ্যোপাধ্যায়").await?;
+    let second = writer_id(&pool, "অন্য লেখক").await?;
+    let only = get(&app, &format!("writer={first}")).await?;
+    assert_eq!(slugs(&only.1), ["pather-panchali"]);
+    let both = get(&app, &format!("writer={first}&writer={second}")).await?;
+    assert_eq!(
+        slugs(&both.1).len(),
+        2,
+        "values of one facet are alternatives"
+    );
+    let searched = get(&app, &format!("q=%E0%A6%AA%E0%A6%A5&writer={second}")).await?;
+    assert_eq!(slugs(&searched.1), ["other"]);
+    let none = get(&app, &format!("writer={first}&language=en")).await?;
+    assert_eq!(
+        slugs(&none.1),
+        Vec::<String>::new(),
+        "different facets must all hold"
+    );
+    let by_language = get(&app, "language=bn").await?;
+    assert_eq!(slugs(&by_language.1).len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn bad_facet_values_are_refused() -> Result<(), Failure> {
+    let (app, _pool) = app().await?;
+    let answers = futures_all(&app, &["writer=x", "language=fr", "category=", "series=1"]).await?;
+    assert!(
+        answers
+            .iter()
+            .all(|s| *s == StatusCode::UNPROCESSABLE_ENTITY),
+        "{answers:?}"
+    );
+    Ok(())
+}
