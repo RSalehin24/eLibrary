@@ -263,8 +263,11 @@ services:
       ELIBRARY_DATABASE_NAME: reader
       ELIBRARY_DATABASE_USER: reader
       ELIBRARY_DATABASE_PASSWORD_FILE: /run/secrets/reader_db_password
+      ELIBRARY_UPSTREAM_CATALOG: http://catalog:8080
+      ELIBRARY_SERVICE_TOKEN_KEY_FILE: /run/secrets/service_token_key_reader
     secrets:
       - reader_db_password
+      - service_token_key_reader
     depends_on:
       reader-migrate:
         condition: service_completed_successfully

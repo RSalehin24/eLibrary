@@ -2164,11 +2164,21 @@ name = "svc-reader"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "platform-config",
  "platform-http",
+ "platform-internal-http",
  "platform-obs",
+ "platform-service-token",
  "platform-startup",
+ "platform-testkit",
+ "platform-time",
+ "serde",
+ "serde_json",
  "sqlx",
+ "thiserror",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
