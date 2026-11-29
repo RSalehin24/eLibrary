@@ -1,6 +1,6 @@
 # reader - the reading copy
 
-Status: DRAFT (pipeline per ADR-0023; the CSS and text-layer policies are proposals, see Open items)
+Status: DRAFT (pipeline per ADR-0023; CSS and text-layer policies decided, D-126 and D-127)
 
 A reading copy is the derived, sanitized, whole-book form of one EPUB version. It is regenerable from catalog, so it is not backed up (D-33).
 
@@ -33,9 +33,12 @@ One response, shape in the [HTTP contract](../../07-contracts/http/reader.md): `
 
 Web renders the package with its own renderer (REQ-RDR-020, 021, 022). Theming uses CSS variables on the container; web never forces `!important` colours on book content. Publisher CSS policy (proposal): external and embedded stylesheets are not kept; a reduced inline-style allow-list (text alignment, indent, weight, style, margins, in relative units) is retained. Fonts embedded in the EPUB are kept for Bengali fidelity; web provides Bengali-tuned defaults.
 
+## Decided items (owner, 2026-11-29)
+
+1. **CSS policy (D-126):** stylesheets are dropped; the inline-style allow-list above is kept.
+2. **Text layer (D-127):** as defined in the proposal: text nodes in document order, NFC, one newline per `<br>` and block boundary, UTF-16 offsets; the cross-implementation fixture test (TST-RDR-025) is required.
+
 ## Open items (not decided here)
 
-1. CSS policy above (drop publisher stylesheets, keep a small inline allow-list) is a proposal; the owner or the web design may prefer scoped publisher CSS.
-2. Text layer definition (below) must be identical in the Rust build and in the browser renderer; it is proposed as: the concatenation of text nodes of the sanitized section in document order, NFC normalized, with `<br>` as one newline and block boundaries as one newline, offsets in UTF-16 code units. A cross-implementation fixture test is required (TST-RDR-025).
-3. Package size bound and per-section size bound (limits rows to be added).
-4. Whether image-based SVG is allowed (rasterize or drop).
+1. Package size bound and per-section size bound (limits rows to be added).
+2. Whether image-based SVG is allowed (rasterize or drop).
