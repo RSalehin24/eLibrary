@@ -59,6 +59,8 @@ fn loops(pool: PgPool, base: String) -> Result<Loops<SinkTransport>, Failure> {
         pool,
         caller: Caller::new(issuer),
         identity_base: base,
+        catalog_base: "http://127.0.0.1:1".to_owned(),
+        sender_approved: true,
         transport: SinkTransport::default(),
     })
 }
@@ -72,7 +74,8 @@ async fn a_round_pulls_fetches_sends_and_logs_without_storing_the_address() -> R
         round(&loops).await,
         Round {
             pulled: 1,
-            handled: 1
+            handled: 1,
+            ..Round::default()
         }
     );
     let mails = loops.transport.sent();

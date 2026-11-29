@@ -23,6 +23,8 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
         pool: pool.clone(),
         caller: Caller::new(config.issuer),
         identity_base: config.identity_base,
+        catalog_base: config.catalog_base,
+        sender_approved: config.kindle_sender_approved,
         transport,
     };
     tokio::spawn(runner::run(loops));

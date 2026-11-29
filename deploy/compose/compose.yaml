@@ -384,8 +384,24 @@ services:
       ELIBRARY_DATABASE_NAME: notify
       ELIBRARY_DATABASE_USER: notify
       ELIBRARY_DATABASE_PASSWORD_FILE: /run/secrets/notify_db_password
+      ELIBRARY_UPSTREAM_IDENTITY: http://identity:8080
+      ELIBRARY_UPSTREAM_CATALOG: http://catalog:8080
+      ELIBRARY_SERVICE_TOKEN_KEY_FILE: /run/secrets/service_token_key_notify
+      ELIBRARY_SERVICE_CALLERS: catalog:1:/run/secrets/service_token_key_catalog
+      # Dev placeholder: no mail relay ships with the stack, so mails retry and then show as
+      # failed. Production sets a real relay with starttls or tls and a password file.
+      ELIBRARY_SMTP_HOST: localhost
+      ELIBRARY_SMTP_SECURITY: plain
+      ELIBRARY_SMTP_FROM: library@localhost
+      # Set to "true" only after the owner added the sender to the Amazon approved list; until
+      # then every Kindle delivery is refused with sender_not_approved (REQ-NTF-006).
+      ELIBRARY_KINDLE_SENDER_APPROVED: "false"
+    # One Kindle send holds the EPUB (at most 50 MiB) and its encoded copies in memory.
+    mem_limit: 512m
     secrets:
       - notify_db_password
+      - service_token_key_notify
+      - service_token_key_catalog
     depends_on:
       notify-migrate:
         condition: service_completed_successfully

@@ -48,7 +48,7 @@ Sent is terminal and never re-claimed. A failed mail never undoes account creati
 | Sending | retryable exhausted or permanent | | Failed (reported to catalog) |
 | Failed | admin retry | | Queued |
 
-Preflight order: identity Allow and account Active, address, publication and format, size, sender approval, quota. Rejections never retry automatically. At most one attachment is held per send; concurrency is a configured bound. Terminal: Sent, Rejected, Failed.
+Preflight order: identity Allow and account Active, address, publication and format, size, sender approval, quota. As built (I-35): catalog's book facts, Allow, address, sender approval (the setting `ELIBRARY_KINDLE_SENDER_APPROVED`, default refuse), then the file, its format and the size of the finished mail; the quota is not built yet. Rejections never retry automatically. At most one attachment is held per send; concurrency is a configured bound. Terminal: Sent, Rejected, Failed.
 
 Reported status mapping (catalog and `GET` status routes): Queued and Retry report `queued`; Sent reports `sent`; Rejected (any Preflight failure) and Failed report `failed` with the typed reason or error class. Kindle statuses are `queued`, `sent`, `failed` only. The status report to catalog is retried until acknowledged and does not change the delivery state.
 

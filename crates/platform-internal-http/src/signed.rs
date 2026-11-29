@@ -58,6 +58,20 @@ impl Caller {
     /// # Errors
     /// [`Fault`] when the callee cannot be named or signed for, or does not answer in time.
     pub async fn call(&self, call: SignedCall<'_>) -> Result<Reply, Fault> {
+        self.call_with_limit(call, ANSWER_LIMIT).await
+    }
+
+    /// Like [`Caller::call`], but accepts an answer body of up to `limit` bytes (a file stream,
+    /// for example). A longer body is a [`Fault`], never a partial reply.
+    ///
+    /// # Errors
+    /// [`Fault`] when the callee cannot be named or signed for, does not answer in time, or
+    /// answers with more than `limit` bytes.
+    pub async fn call_with_limit(
+        &self,
+        call: SignedCall<'_>,
+        limit: usize,
+    ) -> Result<Reply, Fault> {
         let callee = ServiceName::parse(call.callee).map_err(|_| Fault::Unreachable)?;
         let token = self
             .issuer
@@ -76,7 +90,7 @@ impl Caller {
             .map_err(|_| Fault::Unreachable)?;
         let response = self.client.send(request, call.timeout).await?;
         let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), ANSWER_LIMIT)
+        let bytes = axum::body::to_bytes(response.into_body(), limit)
             .await
             .map_err(|_| Fault::Unreachable)?;
         Ok(Reply {

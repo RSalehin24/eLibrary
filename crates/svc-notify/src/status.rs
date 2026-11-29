@@ -39,6 +39,52 @@ pub async fn message(pool: &PgPool, id: Uuid) -> Result<Option<MessageStatus>, s
     .transpose()
 }
 
+/// What catalog may ask about one Kindle delivery.
+#[derive(Debug, Serialize)]
+pub struct KindleStatus {
+    /// `queued`, `sending`, `sent` or `failed` (a refusal reports `failed`).
+    pub status: String,
+    pub reason: Option<String>,
+    pub error_class: Option<String>,
+    pub attempts: i32,
+    pub masked_address: Option<String>,
+}
+
+/// The reported state of one Kindle delivery, or `None` when there is none with that id.
+///
+/// # Errors
+/// Database failures.
+pub async fn kindle(pool: &PgPool, id: Uuid) -> Result<Option<KindleStatus>, sqlx::Error> {
+    let row = sqlx::query(
+        "select d.state, d.reason, d.error_class, d.attempts,
+                (select l.masked_address from delivery_log l where l.kindle_id = d.id
+                 order by l.attempt desc limit 1) as masked_address
+         from kindle_deliveries d where d.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| {
+        let state: String = row.try_get("state")?;
+        Ok(KindleStatus {
+            status: reported(&state).to_owned(),
+            reason: row.try_get("reason")?,
+            error_class: row.try_get("error_class")?,
+            attempts: row.try_get("attempts")?,
+            masked_address: row.try_get("masked_address")?,
+        })
+    })
+    .transpose()
+}
+
+/// Rejected and failed deliveries both report `failed` (notify contract, "Status mapping").
+fn reported(state: &str) -> &str {
+    match state {
+        "rejected" => "failed",
+        other => other,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Stats {
     pub queued: i64,

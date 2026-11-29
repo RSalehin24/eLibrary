@@ -1,6 +1,7 @@
-//! Pulls `email.requested` events from identity into the outbox, one page per transaction.
-//! The cursor moves only with the rows it covers, so a failed page is read again and the
-//! `(source, event_id, kind)` key makes the second read a no-op.
+//! Pulls `email.requested` events from identity into the outbox and `kindle.requested` events
+//! from catalog into the Kindle deliveries, one page per transaction. The cursor moves only
+//! with the rows it covers, so a failed page is read again and the unique keys make the second
+//! read a no-op.
 
 use std::time::Duration;
 
@@ -43,6 +44,9 @@ struct Scope<'a> {
     now: Instant,
 }
 
+/// The events of the service named `catalog` are Kindle requests; every other source sends mail.
+const KINDLE_SOURCE: &str = "catalog";
+
 /// What one pull changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PullReport {
@@ -72,12 +76,12 @@ struct Page {
 }
 
 #[derive(Deserialize)]
-struct Event {
-    id: String,
+pub(crate) struct Event {
+    pub(crate) id: String,
     #[serde(rename = "type")]
-    kind: String,
-    v: i64,
-    payload: Value,
+    pub(crate) kind: String,
+    pub(crate) v: i64,
+    pub(crate) payload: Value,
 }
 
 /// One outbox row to insert.
@@ -176,6 +180,9 @@ async fn insert_event(
     scope: Scope<'_>,
     event: &Event,
 ) -> Result<usize, PullError> {
+    if scope.source == KINDLE_SOURCE {
+        return crate::kindle_events::insert(connection, scope.now, event).await;
+    }
     let Some(mail) = mail_request(event) else {
         return Ok(0);
     };
@@ -203,7 +210,7 @@ fn mail_request(event: &Event) -> Option<Pending<'_>> {
     })
 }
 
-fn text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
     payload.get(key)?.as_str()
 }
 

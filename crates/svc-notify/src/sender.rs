@@ -72,7 +72,7 @@ pub async fn send_due<T: MailTransport>(
     Ok(rows.len())
 }
 
-fn millis(at: Instant) -> i64 {
+pub(crate) fn millis(at: Instant) -> i64 {
     i64::try_from(at.unix_millis()).unwrap_or(i64::MAX)
 }
 
@@ -173,7 +173,7 @@ async fn fetch<T: MailTransport>(
 }
 
 /// `a***@example.org` from `alice@example.org`; `***` when there is no domain.
-fn mask(address: &str) -> String {
+pub(crate) fn mask(address: &str) -> String {
     match address.split_once('@') {
         Some((local, domain)) => {
             let first: String = local.chars().take(1).collect();
@@ -183,7 +183,7 @@ fn mask(address: &str) -> String {
     }
 }
 
-fn class_name(error: SendError) -> &'static str {
+pub(crate) fn class_name(error: SendError) -> &'static str {
     match error {
         SendError::Retryable => "retryable",
         SendError::Permanent => "permanent",

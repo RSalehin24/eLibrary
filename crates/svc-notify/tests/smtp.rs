@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 
 use platform_config::{ConfigError, MapSource};
 use svc_notify::smtp::{Security, SmtpSettings, SmtpTransport};
-use svc_notify::transport::{MailTransport, OutgoingMail, SendError};
+use svc_notify::transport::{KindleMail, MailTransport, OutgoingMail, SendError};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -307,4 +307,48 @@ fn the_transport_refuses_plain_for_a_public_host() {
         credentials: None,
     };
     assert!(SmtpTransport::new(&settings).is_err());
+}
+
+#[tokio::test]
+async fn a_kindle_mail_carries_the_epub_as_a_base64_attachment() -> TestResult {
+    let (port, received, handle) = fake_server("250 ok\r\n")?;
+    let mail = KindleMail {
+        to: "reader@kindle.com".to_owned(),
+        subject: "A book".to_owned(),
+        text: "Attached.\r\n".to_owned(),
+        filename: "a-book.epub".to_owned(),
+        epub: b"PK\x03\x04hello".to_vec(),
+    };
+    transport(port)?
+        .send_kindle(mail)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let data = String::from_utf8(received.recv()?)?;
+    handle.join().map_err(|_| "server thread")?;
+    assert!(data.contains("multipart/mixed"));
+    assert!(data.contains("application/epub+zip"));
+    assert!(data.contains("a-book.epub"));
+    assert!(
+        data.to_ascii_lowercase()
+            .contains("content-transfer-encoding: base64"),
+        "{data}"
+    );
+    assert!(data.contains("UEsDBGhlbGxv"), "base64 of the file bytes");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_kindle_mail_to_a_rejected_recipient_is_permanent() -> TestResult {
+    let (port, _received, handle) = fake_server("550 no such user\r\n")?;
+    let mail = KindleMail {
+        to: "reader@kindle.com".to_owned(),
+        subject: "A book".to_owned(),
+        text: "Attached.\r\n".to_owned(),
+        filename: "book.epub".to_owned(),
+        epub: b"PK\x03\x04".to_vec(),
+    };
+    let result = transport(port)?.send_kindle(mail).await;
+    handle.join().map_err(|_| "server thread")?;
+    assert_eq!(result, Err(SendError::Permanent));
+    Ok(())
 }

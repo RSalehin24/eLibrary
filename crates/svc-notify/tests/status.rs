@@ -28,7 +28,7 @@ fn key() -> Result<SigningKey, Failure> {
 async fn app() -> Result<(Router, PgPool), Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
     let mut ring = KeyRing::default();
-    for caller in ["identity", "reader"] {
+    for caller in ["identity", "reader", "catalog"] {
         let owner = KeyOwner {
             service: ServiceName::parse(caller)?,
             id: KeyId(1),
@@ -126,5 +126,69 @@ async fn only_named_services_with_a_valid_token_may_ask() -> Result<(), Failure>
     );
     let stats = get(&app, "/internal/stats", Some("identity")).await?;
     assert_eq!(stats.1.pointer("/failed").and_then(Value::as_i64), Some(1));
+    Ok(())
+}
+
+async fn queue_kindle(pool: &PgPool, state: &str) -> Result<(), Failure> {
+    sqlx::query(
+        "insert into kindle_deliveries (id, event_id, user_id, book_id, version_id, address_index,
+                                        state, reason, error_class, attempts, next_attempt_at,
+                                        next_report_at, created_at, updated_at)
+         values ($1::uuid, $1::uuid, $1::uuid, $1::uuid, $1::uuid, 0, $2,
+                 case when $2 = 'rejected' then 'too_large' end,
+                 case when $2 = 'rejected' then 'permanent' end, 1, now(), now(), now(), now())",
+    )
+    .bind(MESSAGE)
+    .bind(state)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "insert into delivery_log (kindle_id, attempt, status, masked_address, at)
+         values ($1::uuid, 1, $2, 'r***@kindle.com', now())",
+    )
+    .bind(MESSAGE)
+    .bind(state)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_rejected_kindle_delivery_reports_failed_with_its_reason() -> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    queue_kindle(&pool, "rejected").await?;
+    let path = format!("/internal/kindle-deliveries/{MESSAGE}");
+    let (status, body) = get(&app, &path, Some("catalog")).await?;
+    assert_eq!(status, StatusCode::OK);
+    let text = |key: &str| body.pointer(key).and_then(Value::as_str).map(str::to_owned);
+    assert_eq!(text("/status").as_deref(), Some("failed"));
+    assert_eq!(text("/reason").as_deref(), Some("too_large"));
+    assert_eq!(text("/error_class").as_deref(), Some("permanent"));
+    assert_eq!(text("/masked_address").as_deref(), Some("r***@kindle.com"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn kindle_status_is_for_catalog_only_and_unknown_ids_are_404() -> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    queue_kindle(&pool, "sent").await?;
+    let path = format!("/internal/kindle-deliveries/{MESSAGE}");
+    assert_eq!(get(&app, &path, None).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get(&app, &path, Some("identity")).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    let sent = get(&app, &path, Some("catalog")).await?;
+    assert_eq!(
+        sent.1.pointer("/status").and_then(Value::as_str),
+        Some("sent")
+    );
+    let unknown = "/internal/kindle-deliveries/00000000-0000-7000-8000-0000000000ee";
+    assert_eq!(
+        get(&app, unknown, Some("catalog")).await?.0,
+        StatusCode::NOT_FOUND
+    );
     Ok(())
 }

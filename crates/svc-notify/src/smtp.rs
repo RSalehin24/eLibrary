@@ -6,14 +6,14 @@ use std::future::Future;
 use std::time::Duration;
 
 use lettre::message::header::ContentType;
-use lettre::message::{Body, Mailbox};
+use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::AsyncSmtpTransportBuilder;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::Tls;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use platform_config::{ConfigError, ConfigSource, Secret, read_secret_file};
 
-use crate::transport::{MailTransport, OutgoingMail, SendError};
+use crate::transport::{KindleMail, MailTransport, OutgoingMail, SendError};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const HOST_KEY: &str = "ELIBRARY_SMTP_HOST";
@@ -191,6 +191,35 @@ fn build_message(from: &Mailbox, mail: &OutgoingMail) -> Result<Message, SendErr
         .map_err(|_| SendError::Permanent)
 }
 
+/// A note and the EPUB as one attachment; the note is quoted-printable, the file base64.
+fn build_kindle_message(from: &Mailbox, mail: KindleMail) -> Result<Message, SendError> {
+    let to: Mailbox = mail.to.parse().map_err(|_| SendError::Permanent)?;
+    let note = Body::new_with_encoding(
+        mail.text,
+        lettre::message::header::ContentTransferEncoding::QuotedPrintable,
+    )
+    .map_err(|_| SendError::Permanent)?;
+    let epub = ContentType::parse("application/epub+zip").map_err(|_| SendError::Permanent)?;
+    let file = Body::new_with_encoding(
+        mail.epub,
+        lettre::message::header::ContentTransferEncoding::Base64,
+    )
+    .map_err(|_| SendError::Permanent)?;
+    let parts = MultiPart::mixed()
+        .singlepart(
+            SinglePart::builder()
+                .header(ContentType::TEXT_PLAIN)
+                .body(note),
+        )
+        .singlepart(Attachment::new(mail.filename).body(file, epub));
+    Message::builder()
+        .from(from.clone())
+        .to(to)
+        .subject(mail.subject)
+        .multipart(parts)
+        .map_err(|_| SendError::Permanent)
+}
+
 /// 5xx replies are permanent; connection, TLS, timeout and 4xx problems are worth retrying.
 fn classify(error: &lettre::transport::smtp::Error) -> SendError {
     if error.is_permanent() {
@@ -216,5 +245,9 @@ async fn deliver(
 impl MailTransport for SmtpTransport {
     fn send(&self, mail: &OutgoingMail) -> impl Future<Output = Result<(), SendError>> + Send {
         deliver(self.inner.clone(), build_message(&self.from, mail))
+    }
+
+    fn send_kindle(&self, mail: KindleMail) -> impl Future<Output = Result<(), SendError>> + Send {
+        deliver(self.inner.clone(), build_kindle_message(&self.from, mail))
     }
 }

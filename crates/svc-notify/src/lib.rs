@@ -1,10 +1,16 @@
-//! Notify: sends invitation and password mails from pulled events, with retries and a delivery
+//! Notify: sends invitation, password and Kindle mails from pulled events, with retries and a delivery
 //! log, so a mail failure never blocks another service. No public route (REQ-NTF-011).
 
 use sqlx::migrate::Migrator;
 
 pub mod config;
 pub mod http;
+mod kindle_events;
+pub mod kindle_mail;
+pub mod kindle_peers;
+pub mod kindle_report;
+pub mod kindle_send;
+pub mod preflight;
 pub mod puller;
 pub mod render;
 pub mod retry;

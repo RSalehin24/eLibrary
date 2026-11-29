@@ -10,7 +10,7 @@ use platform_service_token::Verifier;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::status::{self, MessageStatus, Stats};
+use crate::status::{self, KindleStatus, MessageStatus, Stats};
 
 #[derive(Clone)]
 struct Shared {
@@ -28,6 +28,7 @@ impl HasVerifier for Shared {
 pub fn routes(pool: PgPool, verifier: Verifier) -> Router {
     Router::new()
         .route("/internal/messages/{id}", get(message_route))
+        .route("/internal/kindle-deliveries/{id}", get(kindle_route))
         .route("/internal/stats", get(stats_route))
         .with_state(Shared { pool, verifier })
 }
@@ -81,4 +82,15 @@ async fn message_route(
 async fn stats_route(State(shared): State<Shared>, peer: Peer) -> Result<Json<Stats>, Failure> {
     peer.only(&["identity", "catalog"])?;
     Ok(Json(status::stats(&shared.pool).await?))
+}
+
+async fn kindle_route(
+    State(shared): State<Shared>,
+    peer: Peer,
+    Path(id): Path<String>,
+) -> Result<Json<KindleStatus>, Failure> {
+    peer.only(&["catalog"])?;
+    let id = Uuid::parse_str(&id).map_err(|_| Failure::Missing)?;
+    let found = status::kindle(&shared.pool, id).await?;
+    found.map(Json).ok_or(Failure::Missing)
 }
