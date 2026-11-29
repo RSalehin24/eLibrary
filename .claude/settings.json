@@ -21,10 +21,11 @@
       "Read(./archive/local/env/**)",
       "Read(./archive/local-production/env/**)",
       "Read(./archive/logs/**)",
-      "Edit(./archive/**)",
-      "Bash(git reset --hard:*)",
-      "Bash(git push --force:*)"
+      "Edit(./archive/**)"
     ]
+  },
+  "worktree": {
+    "baseRef": "head"
   },
   "env": {
     "BASH_DEFAULT_TIMEOUT_MS": "120000",
