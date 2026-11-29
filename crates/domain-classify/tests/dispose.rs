@@ -142,7 +142,7 @@ fn a_typical_front_is_sorted_into_its_places() -> Result<(), Failure> {
             Fate::Dropped(ReasonCode::TitleAuthorEcho),
             Fate::Dropped(ReasonCode::TitleAuthorEcho),
             Fate::BookInfo,
-            Fate::Dedication,
+            Fate::Dropped(ReasonCode::PromotedCopy),
             Fate::Dedication,
             Fate::Section(0),
             Fate::Section(0),
@@ -168,7 +168,7 @@ fn a_title_only_front_creates_no_preamble() -> Result<(), Failure> {
 
 #[test]
 fn a_dedication_ends_at_a_separator_and_at_the_length_cap() -> Result<(), Failure> {
-    let long = "ক".repeat(Params::default().dedication_cap_chars);
+    let long = "ক".repeat(Params::default().dedication_cap_chars + 1);
     let blocks = [
         strong(0, "উৎসর্গ"),
         prose(1, "মাকে"),
@@ -180,11 +180,11 @@ fn a_dedication_ends_at_a_separator_and_at_the_length_cap() -> Result<(), Failur
     assert_eq!(
         fates(&blocks, &ctx(false, &[]))?,
         [
-            Fate::Dedication,
+            Fate::Dropped(ReasonCode::PromotedCopy),
             Fate::Dedication,
             Fate::Dropped(ReasonCode::SeparatorOnly),
             Fate::Section(0),
-            Fate::Dedication,
+            Fate::Dropped(ReasonCode::PromotedCopy),
             Fate::Section(1),
         ]
     );

@@ -5,11 +5,13 @@
 mod back;
 mod dispose;
 mod labels;
+mod place;
 mod rules;
 mod viterbi;
 
 pub use back::{BackLexicons, classify_back};
 pub use dispose::{Context, Disposed, Fate, Params, Section, dispose};
 pub use labels::{BackGrammar, FrontGrammar, LABELS, Label};
+pub use place::{Placed, place_back, place_front};
 pub use rules::{Classified, Decision, Hints, Lexicons, classify_front};
 pub use viterbi::{Decoded, Grammar, decode};

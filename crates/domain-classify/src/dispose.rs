@@ -150,8 +150,9 @@ fn apply(walk: &mut Walk, (block, step): (&Block, Step), params: &Params) -> Fat
         }
         Step::Marker => {
             walk.end_runs();
-            walk.dedication_chars = Some(chars(block));
-            Fate::Dedication
+            walk.dedication_chars = Some(0);
+            // The marker word is the dedication page's title, which the builder writes itself.
+            Fate::Dropped(ReasonCode::PromotedCopy)
         }
         Step::Heading => {
             walk.end_runs();

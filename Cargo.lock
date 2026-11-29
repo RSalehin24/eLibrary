@@ -464,11 +464,14 @@ dependencies = [
 name = "domain-classify"
 version = "0.1.0"
 dependencies = [
+ "contracts-ids",
  "domain-document",
  "domain-html",
  "domain-ruleset",
+ "domain-structure",
  "domain-text",
  "proptest",
+ "uuid",
 ]
 
 [[package]]
