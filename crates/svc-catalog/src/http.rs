@@ -18,7 +18,7 @@ use crate::identity_link::IdentityLink;
 pub use crate::internal::Internal;
 use crate::internal::{self, peer_verifier};
 use crate::reply::{Failure, not_modified, public_image, public_json};
-use crate::search_query::{self, Cursor as SearchCursor, MAX_QUERY_CHARS, Query};
+use crate::search_query::{self, Cursor as SearchCursor, MAX_QUERY_CHARS, Query, Sort, Spec};
 pub use crate::signed_in::SignedIn;
 use crate::slug::SlugParam;
 use crate::store::{self, Cursor, Lookup};
@@ -95,8 +95,10 @@ struct ListQuery {
 
 /// What the list route does: newest first, or a search.
 enum Plan {
+    /// Newest first, no query: the plain browse.
     Recent(Option<Cursor>),
-    Search(Query, Option<SearchCursor>),
+    /// Through the search index: with or without a query, in the named order.
+    Ordered(Option<Query>, Sort, Option<SearchCursor>),
 }
 
 fn parse_list(raw: Option<&str>) -> Result<(ListQuery, Plan), Failure> {
@@ -155,11 +157,15 @@ fn decode(value: &str) -> Option<String> {
 }
 
 fn plan_of(query: &ListQuery) -> Result<Plan, Failure> {
-    let sort = query.sort.as_deref();
-    match &query.q {
-        Some(text) => search_plan(text, (query.after.as_deref(), sort)),
-        None if matches!(sort, None | Some("recent")) => recent_plan(query.after.as_deref()),
-        None => Err(Failure::Invalid("sort")),
+    let (text, sort) = (query.q.as_deref(), query.sort.as_deref());
+    let after = query.after.as_deref();
+    match (text, sort) {
+        (None, None | Some("recent")) => recent_plan(after),
+        (None, Some("title")) => ordered(None, Sort::Title, after),
+        (Some(_), None | Some("relevance")) => ordered(text, Sort::Relevance, after),
+        (Some(_), Some("title")) => ordered(text, Sort::Title, after),
+        (Some(_), Some("recent")) => ordered(text, Sort::Recent, after),
+        (None | Some(_), Some(_)) => Err(Failure::Invalid("sort")),
     }
 }
 
@@ -170,22 +176,19 @@ fn recent_plan(after: Option<&str>) -> Result<Plan, Failure> {
     Ok(Plan::Recent(cursor))
 }
 
-fn search_plan(text: &str, (after, sort): (Option<&str>, Option<&str>)) -> Result<Plan, Failure> {
-    let relevance = matches!(sort, None | Some("relevance"));
-    let fine = relevance && text.chars().count() <= MAX_QUERY_CHARS;
-    let query = Query::parse(text).filter(|_| fine);
-    let cursor = after
-        .map(|a| SearchCursor::parse(a).ok_or(Failure::Invalid("after")))
+fn ordered(text: Option<&str>, sort: Sort, after: Option<&str>) -> Result<Plan, Failure> {
+    let query = text
+        .map(|t| {
+            let fine = t.chars().count() <= MAX_QUERY_CHARS;
+            Query::parse(t)
+                .filter(|_| fine)
+                .ok_or(Failure::Invalid("q"))
+        })
         .transpose()?;
-    Ok(Plan::Search(
-        query.ok_or_else(|| bad_search(relevance))?,
-        cursor,
-    ))
-}
-
-/// A refused search names the sort when that was the problem, else the query.
-fn bad_search(relevance: bool) -> Failure {
-    Failure::Invalid(if relevance { "q" } else { "sort" })
+    let cursor = after
+        .map(|a| SearchCursor::parse(a, sort).ok_or(Failure::Invalid("after")))
+        .transpose()?;
+    Ok(Plan::Ordered(query, sort, cursor))
 }
 
 fn parse_limit(value: &str) -> Result<i64, Failure> {
@@ -208,13 +211,14 @@ async fn list_route(
                 next: page.next.map(Cursor::encode),
             }))
         }
-        Plan::Search(search, after) => {
-            let page = search_query::run(
-                &state.pool,
-                (&search, after.as_ref(), &query.filters),
-                query.limit,
-            )
-            .await?;
+        Plan::Ordered(search, sort, after) => {
+            let spec = Spec {
+                query: search.as_ref(),
+                sort,
+                after: after.as_ref(),
+                filters: &query.filters,
+            };
+            let page = search_query::run(&state.pool, &spec, query.limit).await?;
             Ok(public_json(&Page {
                 items: page.cards,
                 next: page.next.as_ref().map(SearchCursor::encode),
@@ -277,14 +281,14 @@ mod tests {
         assert!(
             parse_list(Some("limit=100&sort=recent")).is_ok_and(|(query, _)| query.limit == 100)
         );
-        assert!(matches!(plan("q=abc"), Some(Plan::Search(..))));
+        assert!(matches!(plan("q=abc"), Some(Plan::Ordered(..))));
         assert!(matches!(
             plan("q=abc&sort=relevance"),
-            Some(Plan::Search(..))
+            Some(Plan::Ordered(..))
         ));
         assert!(matches!(
             plan("q=%E0%A6%AA%E0%A6%A5"),
-            Some(Plan::Search(..))
+            Some(Plan::Ordered(..))
         ));
     }
 
@@ -295,9 +299,10 @@ mod tests {
             "limit=101",
             "limit=x",
             "after=x",
-            "sort=title",
+            "sort=nope",
             "sort=relevance",
-            "q=abc&sort=recent",
+            "sort=title&after=1-x",
+            "q=abc&sort=title&after=s1.0~00000000-0000-0000-0000-000000000001",
             "q=abc&after=1-00000000-0000-0000-0000-000000000001",
             "q=%ZZ",
             "q=",

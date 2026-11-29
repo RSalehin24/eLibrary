@@ -164,7 +164,7 @@ async fn bad_queries_are_refused() -> Result<(), Failure> {
     let bad = [
         "q=",
         "q=%3F%21",
-        "q=a&sort=recent",
+        "q=a&sort=nope",
         "sort=relevance",
         "q=a&after=1-x",
         "q=%ZZ",
@@ -250,5 +250,58 @@ async fn bad_facet_values_are_refused() -> Result<(), Failure> {
             .all(|s| *s == StatusCode::UNPROCESSABLE_ENTITY),
         "{answers:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn title_sort_follows_the_bengali_collation_with_or_without_a_query() -> Result<(), Failure> {
+    let (app, _pool) = app().await?;
+    two_books(&app).await?;
+    // অন্য বই sorts before পথের পাঁচালী in the Bengali alphabet.
+    let all = get(&app, "sort=title").await?;
+    assert_eq!(slugs(&all.1), ["other", "pather-panchali"]);
+    let searched = get(&app, "q=%E0%A6%AA%E0%A6%A5&sort=title").await?;
+    assert_eq!(slugs(&searched.1), ["other", "pather-panchali"]);
+    let first = get(&app, "sort=title&limit=1").await?;
+    let next = first.1.get("next").and_then(Value::as_str).ok_or("next")?;
+    let second = get(&app, &format!("sort=title&limit=1&after={next}")).await?;
+    assert_eq!(slugs(&second.1), ["pather-panchali"]);
+    assert_eq!(second.1.get("next"), Some(&Value::Null));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn recent_with_a_query_orders_by_publication_and_cursors_do_not_cross_sorts()
+-> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    two_books(&app).await?;
+    sqlx::query(
+        "update search_docs set published_at = now() - interval '1 day' where book_id = $1::uuid",
+    )
+    .bind(BOOK)
+    .execute(&pool)
+    .await?;
+    let recent = get(&app, "q=%E0%A6%AA%E0%A6%A5&sort=recent").await?;
+    assert_eq!(slugs(&recent.1), ["other", "pather-panchali"]);
+    let first = get(&app, "q=%E0%A6%AA%E0%A6%A5&sort=recent&limit=1").await?;
+    let next = first.1.get("next").and_then(Value::as_str).ok_or("next")?;
+    let wrong = get(
+        &app,
+        &format!("q=%E0%A6%AA%E0%A6%A5&sort=title&limit=1&after={next}"),
+    )
+    .await?;
+    assert_eq!(
+        wrong.0,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a recent cursor is not a title cursor"
+    );
+    let right = get(
+        &app,
+        &format!("q=%E0%A6%AA%E0%A6%A5&sort=recent&limit=1&after={next}"),
+    )
+    .await?;
+    assert_eq!(slugs(&right.1), ["pather-panchali"]);
     Ok(())
 }
