@@ -448,6 +448,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-classify"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "domain-credentials"
 version = "0.1.0"
 dependencies = [

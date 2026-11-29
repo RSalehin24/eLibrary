@@ -58,3 +58,8 @@ The grammar plus lexicons is explainable, testable per rule, and works with the 
 ## Lexicon spelling rule
 
 All lexicon words (dedication markers such as উৎসর্গ, role labels such as লেখক, অনুবাদক, সম্পাদক, সংকলক, publisher words such as প্রকাশক, প্রকাশনী, edition words such as সংস্করণ, প্রথম প্রকাশ, and front-heading names) are stored with their full vowel signs and compared as whole tokens after `exact_key` (see [Bengali normalization](../domain-model.md)). The legacy lists lost vowel signs and matched by substring; both are forbidden. Every lexicon file has golden tests that fail if a listed word differs from its correct spelling or if a longer word containing it matches.
+
+## As built (`crates/domain-classify`, 2026-11-29)
+
+Pure crate. `decode(&impl Grammar, emissions) -> Option<Decoded {path, score, margin}>` is the Viterbi decoder over label indexes: the caller supplies per-block emission scores and a `Grammar` (`labels`, `start`, `step`, `end`; `None` makes a transition illegal). It keeps the two best entries per label and position, so `margin` is the exact score difference to the second best distinct sequence (`None` when only one legal sequence exists); ties break deterministically (higher score, then lower last label, then the earlier entry). Checked against exhaustive search on random grammars (property test) and for determinism. Not built: the label set, the features, the emission rules and the grammar of this README, the post-decode rules R1 to R8 and the review thresholds; they need the rulesets (lexicons, weights) and are the next steps.
+
