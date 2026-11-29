@@ -25,6 +25,8 @@ pub mod preview;
 mod publish;
 mod range;
 mod reply;
+pub mod search_index;
+mod search_query;
 mod signed_in;
 mod slug;
 mod store;

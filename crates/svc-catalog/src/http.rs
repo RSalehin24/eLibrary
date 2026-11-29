@@ -17,14 +17,14 @@ use crate::identity_link::IdentityLink;
 pub use crate::internal::Internal;
 use crate::internal::{self, peer_verifier};
 use crate::reply::{Failure, not_modified, public_image, public_json};
+use crate::search_query::{self, Cursor as SearchCursor, MAX_QUERY_CHARS, Query};
 pub use crate::signed_in::SignedIn;
 use crate::slug::SlugParam;
 use crate::store::{self, Cursor, Lookup};
 
 const DEFAULT_LIMIT: i64 = 24;
 const MAX_LIMIT: i64 = 100;
-const UNSUPPORTED: [&str; 9] = [
-    "q",
+const UNSUPPORTED: [&str; 8] = [
     "writer",
     "translator",
     "editor",
@@ -90,17 +90,28 @@ pub fn routes_with(pool: PgPool, blobs: BlobStore) -> Router {
         .with_state(AppState { pool, blobs })
 }
 
-/// The list parameters this stage supports: `after`, `limit` and `sort=recent`. `q`, facets and
-/// the other sorts arrive with search and are refused until then, so they never silently differ.
+/// The list parameters this stage supports: `q`, `after`, `limit` and the sorts `recent` (no
+/// query) and `relevance` (with a query). Facets and the other sorts arrive later and are refused
+/// until then, so they never silently differ.
 struct ListQuery {
-    after: Option<Cursor>,
+    after: Option<String>,
     limit: i64,
+    q: Option<String>,
+    sort: Option<String>,
 }
 
-fn parse_list(raw: Option<&str>) -> Result<ListQuery, Failure> {
+/// What the list route does: newest first, or a search.
+enum Plan {
+    Recent(Option<Cursor>),
+    Search(Query, Option<SearchCursor>),
+}
+
+fn parse_list(raw: Option<&str>) -> Result<(ListQuery, Plan), Failure> {
     let mut query = ListQuery {
         after: None,
         limit: DEFAULT_LIMIT,
+        q: None,
+        sort: None,
     };
     for pair in raw
         .unwrap_or_default()
@@ -110,19 +121,74 @@ fn parse_list(raw: Option<&str>) -> Result<ListQuery, Failure> {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         apply(&mut query, name, value)?;
     }
-    Ok(query)
+    let plan = plan_of(&query)?;
+    Ok((query, plan))
 }
 
 fn apply(query: &mut ListQuery, name: &str, value: &str) -> Result<(), Failure> {
-    match (name, value) {
-        ("after", _) => query.after = Some(Cursor::parse(value).ok_or(Failure::Invalid("after"))?),
-        ("limit", _) => query.limit = parse_limit(value)?,
-        ("sort", "recent") => {}
-        ("sort", _) => return Err(Failure::Invalid("sort")),
-        (other, _) if UNSUPPORTED.contains(&other) => return Err(Failure::Invalid("q")),
+    match name {
+        "after" => query.after = Some(value.to_owned()),
+        "limit" => query.limit = parse_limit(value)?,
+        "q" => query.q = Some(decode(value).ok_or(Failure::Invalid("q"))?),
+        "sort" => query.sort = Some(value.to_owned()),
+        other if UNSUPPORTED.contains(&other) => return Err(Failure::Invalid("q")),
         _ => {}
     }
     Ok(())
+}
+
+fn hex_byte(high: u8, low: u8) -> Option<u8> {
+    let text = std::str::from_utf8(&[high, low]).ok()?.to_owned();
+    u8::from_str_radix(&text, 16).ok()
+}
+
+/// The text of a query value: `+` is a space and `%XX` a byte.
+fn decode(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.bytes();
+    while let Some(b) = rest.next() {
+        let byte = match b {
+            b'+' => b' ',
+            b'%' => hex_byte(rest.next()?, rest.next()?)?,
+            other => other,
+        };
+        bytes.push(byte);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn plan_of(query: &ListQuery) -> Result<Plan, Failure> {
+    let sort = query.sort.as_deref();
+    match &query.q {
+        Some(text) => search_plan(text, (query.after.as_deref(), sort)),
+        None if matches!(sort, None | Some("recent")) => recent_plan(query.after.as_deref()),
+        None => Err(Failure::Invalid("sort")),
+    }
+}
+
+fn recent_plan(after: Option<&str>) -> Result<Plan, Failure> {
+    let cursor = after
+        .map(|a| Cursor::parse(a).ok_or(Failure::Invalid("after")))
+        .transpose()?;
+    Ok(Plan::Recent(cursor))
+}
+
+fn search_plan(text: &str, (after, sort): (Option<&str>, Option<&str>)) -> Result<Plan, Failure> {
+    let relevance = matches!(sort, None | Some("relevance"));
+    let fine = relevance && text.chars().count() <= MAX_QUERY_CHARS;
+    let query = Query::parse(text).filter(|_| fine);
+    let cursor = after
+        .map(|a| SearchCursor::parse(a).ok_or(Failure::Invalid("after")))
+        .transpose()?;
+    Ok(Plan::Search(
+        query.ok_or_else(|| bad_search(relevance))?,
+        cursor,
+    ))
+}
+
+/// A refused search names the sort when that was the problem, else the query.
+fn bad_search(relevance: bool) -> Failure {
+    Failure::Invalid(if relevance { "q" } else { "sort" })
 }
 
 fn parse_limit(value: &str) -> Result<i64, Failure> {
@@ -136,12 +202,24 @@ async fn list_route(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Response, Failure> {
-    let query = parse_list(raw.as_deref())?;
-    let page = store::list(&state.pool, query.after, query.limit).await?;
-    Ok(public_json(&Page {
-        items: page.cards,
-        next: page.next.map(Cursor::encode),
-    }))
+    let (query, plan) = parse_list(raw.as_deref())?;
+    match plan {
+        Plan::Recent(after) => {
+            let page = store::list(&state.pool, after, query.limit).await?;
+            Ok(public_json(&Page {
+                items: page.cards,
+                next: page.next.map(Cursor::encode),
+            }))
+        }
+        Plan::Search(search, after) => {
+            let page =
+                search_query::run(&state.pool, (&search, after.as_ref()), query.limit).await?;
+            Ok(public_json(&Page {
+                items: page.cards,
+                next: page.next.as_ref().map(SearchCursor::encode),
+            }))
+        }
+    }
 }
 
 async fn detail_route(
@@ -184,23 +262,45 @@ async fn cover_route(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_list;
+    use super::{Plan, parse_list};
 
-    #[test]
-    fn defaults_and_accepted_parameters() {
-        assert!(parse_list(None).is_ok_and(|query| query.limit == 24 && query.after.is_none()));
-        assert!(parse_list(Some("limit=100&sort=recent")).is_ok_and(|query| query.limit == 100));
+    fn plan(raw: &str) -> Option<Plan> {
+        parse_list(Some(raw)).ok().map(|(_, plan)| plan)
     }
 
     #[test]
-    fn refuses_bad_limits_cursors_sorts_and_unsupported_search() {
+    fn defaults_and_accepted_parameters() {
+        assert!(
+            parse_list(None).is_ok_and(|(query, _)| query.limit == 24 && query.after.is_none())
+        );
+        assert!(
+            parse_list(Some("limit=100&sort=recent")).is_ok_and(|(query, _)| query.limit == 100)
+        );
+        assert!(matches!(plan("q=abc"), Some(Plan::Search(..))));
+        assert!(matches!(
+            plan("q=abc&sort=relevance"),
+            Some(Plan::Search(..))
+        ));
+        assert!(matches!(
+            plan("q=%E0%A6%AA%E0%A6%A5"),
+            Some(Plan::Search(..))
+        ));
+    }
+
+    #[test]
+    fn refuses_bad_limits_cursors_sorts_and_unsupported_filters() {
         let bad = [
             "limit=0",
             "limit=101",
             "limit=x",
             "after=x",
             "sort=title",
-            "q=abc",
+            "sort=relevance",
+            "q=abc&sort=recent",
+            "q=abc&after=1-00000000-0000-0000-0000-000000000001",
+            "q=%ZZ",
+            "q=",
+            "q=%3F%21",
             "writer=1",
         ];
         assert!(bad.iter().all(|raw| parse_list(Some(raw)).is_err()));

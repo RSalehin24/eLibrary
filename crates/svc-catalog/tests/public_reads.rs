@@ -240,7 +240,7 @@ async fn bad_list_parameters_are_a_validation_failure() -> Result<(), Failure> {
     assert_invalid(&app, "limit=101").await?;
     assert_invalid(&app, "after=junk").await?;
     assert_invalid(&app, "sort=title").await?;
-    assert_invalid(&app, "q=abc").await
+    assert_invalid(&app, "writer=1").await
 }
 
 async fn assert_invalid(app: &Router, query: &str) -> Result<(), Failure> {

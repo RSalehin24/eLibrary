@@ -142,7 +142,7 @@ pub(crate) async fn list(
     })
 }
 
-async fn cards_of(pool: &PgPool, rows: &[&PgRow]) -> Result<Vec<Card>, sqlx::Error> {
+pub(crate) async fn cards_of(pool: &PgPool, rows: &[&PgRow]) -> Result<Vec<Card>, sqlx::Error> {
     let versions = rows
         .iter()
         .map(|row| row.try_get("version_id"))

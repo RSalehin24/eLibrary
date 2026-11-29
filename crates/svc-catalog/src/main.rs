@@ -20,8 +20,23 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
         pool: pool.clone(),
         blobs: blobs.clone(),
     };
+    tokio::spawn(reconcile_search(pool.clone()));
     tokio::spawn(jobs::run(stores));
     http::routes(pool, blobs)
+}
+
+/// Makes the search index equal to what is visible, once, at startup; a failure is logged and
+/// the service keeps serving (the next startup tries again).
+async fn reconcile_search(pool: PgPool) {
+    let done = async {
+        let mut conn = pool.acquire().await?;
+        svc_catalog::search_index::reconcile(&mut conn).await
+    };
+    match done.await {
+        Ok(0) => {}
+        Ok(rows) => tracing::info!(rows, "search index rebuilt"),
+        Err(error) => tracing::error!(%error, "search index reconcile failed"),
+    }
 }
 
 #[tokio::main]

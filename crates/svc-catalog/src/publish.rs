@@ -168,7 +168,9 @@ async fn write_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::E
     insert_assets(tx, draft).await?;
     insert_credits(tx, draft.version_id, &draft.call.intake.credits).await?;
     insert_history(tx, draft).await?;
-    switch_pointer(tx, draft).await
+    switch_pointer(tx, draft).await?;
+    // why: a book is searchable exactly when it is visible, so the row follows the pointer.
+    crate::search_index::reindex(tx, draft.call.book_id).await
 }
 
 /// `book.published`, `book.version_changed` (`replaced`) when an older version was superseded,
