@@ -37,7 +37,8 @@ pub struct EventRecord {
     pub subject_id: Option<String>,
     pub request_id: Option<String>,
     pub payload: serde_json::Value,
-    pub at: i64,
+    /// UTC, RFC 3339 with milliseconds (event catalog, D-124).
+    pub at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -109,9 +110,10 @@ fn event_record(row: &sqlx::postgres::PgRow) -> Result<EventRecord, ReadError> {
 /// Database failure.
 pub async fn events_after(pool: &PgPool, after: i64, limit: i64) -> Result<EventPage, ReadError> {
     let rows = sqlx::query(
-        "select cursor, id::text as id, type, v, subject_id::text as subject_id, request_id,
-                payload::text as payload, extract(epoch from at)::bigint as at
-         from events where cursor > $1 order by cursor limit $2",
+        r#"select cursor, id::text as id, type, v, subject_id::text as subject_id, request_id,
+                payload::text as payload,
+                to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at
+         from events where cursor > $1 order by cursor limit $2"#,
     )
     .bind(after)
     .bind(limit.clamp(1, MAX_PAGE))

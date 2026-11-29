@@ -218,7 +218,21 @@ pub(crate) struct Outgoing<'a> {
     pub payload: serde_json::Value,
 }
 
-/// Adds an outbox event about the target with a ready payload.
+/// Key of the transaction-level advisory lock that orders event writers (event catalog, D-123).
+pub const EVENT_ORDER_LOCK: i64 = 0x6964_6e5f_6576_656e;
+
+/// Holds the order lock until the transaction ends, so event cursors become visible in
+/// ascending order and a consumer never passes one that commits later. Taken at the first event
+/// insert, after the row locks of the change.
+async fn hold_event_order(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock($1)")
+        .bind(EVENT_ORDER_LOCK)
+        .execute(connection)
+        .await
+        .map(drop)
+}
+
+/// Adds an outbox event about the target with a ready payload, under the event order lock.
 pub(crate) async fn emit_with(
     connection: &mut PgConnection,
     request: Request<'_>,
@@ -226,6 +240,7 @@ pub(crate) async fn emit_with(
 ) -> Result<(), ChangeError> {
     let Outgoing { kind, payload } = event;
     let id = uuid_v7(request.now.unix_millis(), &OsRandom)?;
+    hold_event_order(connection).await?;
     sqlx::query(
         "insert into events (id, type, v, subject_id, payload, at) values ($1, $2, 1, $3, $4, $5)",
     )

@@ -31,6 +31,8 @@ pub mod totp_verify;
 mod users;
 pub mod vault;
 
+pub use admin_change::EVENT_ORDER_LOCK;
+
 use sqlx::migrate::Migrator;
 
 /// The `identity` database schema, embedded; applied only by the `migrate` one-shot.

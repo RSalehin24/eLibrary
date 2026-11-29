@@ -23,7 +23,7 @@ async fn events() -> impl IntoResponse {
     });
     axum::Json(serde_json::json!({
         "events": [{"cursor": 1, "id": "00000000-0000-7000-8000-0000000000e1", "type": "email.requested",
-                    "v": 1, "subject_id": USER, "request_id": null, "payload": payload, "at": 1}],
+                    "v": 1, "subject_id": USER, "request_id": null, "payload": payload, "at": "2026-11-29T08:30:00.000Z"}],
         "next": 1
     }))
 }

@@ -19,7 +19,7 @@ const USER: &str = "00000000-0000-7000-8000-00000000000a";
 
 fn event(cursor: i64, kind: &str, mail: &str) -> String {
     format!(
-        r#"{{"cursor":{cursor},"id":"00000000-0000-7000-8000-0000000001{cursor:02}","type":"{kind}","v":1,"subject_id":null,"request_id":null,"extra":1,"payload":{{"request_id":"r-{cursor}","kind":"{mail}","user_id":"{USER}","language":"bn"}},"at":1}}"#
+        r#"{{"cursor":{cursor},"id":"00000000-0000-7000-8000-0000000001{cursor:02}","type":"{kind}","v":1,"subject_id":null,"request_id":null,"extra":1,"payload":{{"request_id":"r-{cursor}","kind":"{mail}","user_id":"{USER}","language":"bn"}},"at":"2026-11-29T08:30:00.000Z"}}"#
     )
 }
 

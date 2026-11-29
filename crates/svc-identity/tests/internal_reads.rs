@@ -97,7 +97,7 @@ async fn events_page_by_cursor() -> Result<(), Failure> {
     assert_eq!(first.next, first.events.last().ok_or("empty")?.cursor);
     let head = first.events.first().ok_or("empty")?;
     assert_eq!(head.kind, "user.updated");
-    assert_eq!(head.at, NOW);
+    assert_eq!(head.at, "2027-01-15T08:00:00.000Z");
     assert_eq!(head.payload.get("n"), Some(&serde_json::json!(1)));
     assert_eq!(head.subject_id.as_deref(), Some(USER));
     let rest = events_after(&pool, first.next, 500).await?;

@@ -933,6 +933,47 @@ async fn grant_status(app: &Router, cookie: &str, body: &str) -> Result<StatusCo
     Ok(send(app, builder("POST", GRANTS, cookie), body).await?.0)
 }
 
+/// Polls until some advisory lock request waits.
+async fn poll_waiter(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let sql = "select count(*) from pg_locks where locktype = 'advisory' and not granted";
+    while sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await? == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
+async fn until_lock_waiter(pool: &PgPool) -> Result<(), Failure> {
+    let limit = std::time::Duration::from_secs(5);
+    Ok(tokio::time::timeout(limit, poll_waiter(pool)).await??)
+}
+
+/// A download grant made by `admin`, with owned inputs, to run as its own task.
+async fn grant_task(app: Router, admin: String) -> Result<StatusCode, String> {
+    let body = grant_body("download", "");
+    let status = grant_status(&app, &admin, &body).await;
+    status.map_err(|error| error.to_string())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn an_event_is_written_only_under_the_order_lock() -> Result<(), Failure> {
+    let (app, pool) = app().await?;
+    let admin = admin_cookie(&app, &pool).await?;
+    signed_in(&app).await?;
+    let mut writer = pool.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock($1)")
+        .bind(svc_identity::EVENT_ORDER_LOCK)
+        .execute(&mut *writer)
+        .await?;
+    let granting = tokio::spawn(grant_task(app, admin));
+    until_lock_waiter(&pool).await?;
+    assert!(!granting.is_finished());
+    writer.commit().await?;
+    assert_eq!(granting.await??, StatusCode::CREATED);
+    assert_eq!(event_types(&pool).await?, ["grant.changed"]);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs the throwaway Postgres (gate Q4)"]
 async fn grant_rules_refuse_unknown_scope_and_book_on_global_scope() -> Result<(), Failure> {
