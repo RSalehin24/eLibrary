@@ -7,7 +7,7 @@ mod ledger;
 mod tree;
 
 pub use block::{
-    Block, BlockId, BlockKind, ChromeBlock, ChromeReason, HeadingLevel, Marks, Origin, Page,
+    Block, BlockId, BlockKind, ChromeBlock, ChromeReason, HeadingLevel, Mark, Marks, Origin, Page,
     PageRef,
 };
 pub use ledger::{ConservationFailure, Ledger, LedgerError, Location, ReasonCode};

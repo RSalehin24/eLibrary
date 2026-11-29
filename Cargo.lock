@@ -486,6 +486,7 @@ version = "0.1.0"
 dependencies = [
  "contracts-ids",
  "domain-document",
+ "domain-html",
  "domain-text",
  "proptest",
  "sha1",

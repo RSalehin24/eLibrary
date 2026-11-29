@@ -19,6 +19,9 @@ pub const MAX_NODES: usize = 5_000;
 pub struct Confidence(f64);
 
 impl Confidence {
+    /// No confidence at all.
+    pub const NONE: Self = Self(0.0);
+
     /// `None` for a value outside 0 to 1 or not a number.
     #[must_use]
     pub fn new(value: f64) -> Option<Self> {

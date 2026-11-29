@@ -155,7 +155,7 @@ fn node_of(book: BookId, entry: &TocEntry, depth: usize) -> Node {
 
 /// Nests a depth-annotated sequence: each node becomes a child of the nearest earlier node that
 /// is one level up. Iterative, so a long chain cannot overflow the stack.
-fn nest(flat: Vec<(usize, Node)>) -> Vec<Node> {
+pub(crate) fn nest(flat: Vec<(usize, Node)>) -> Vec<Node> {
     let mut roots: Vec<Node> = Vec::new();
     let mut open: Vec<(usize, Node)> = Vec::new();
     for (depth, node) in flat {
@@ -210,7 +210,7 @@ fn titled(title: &DisplayText, seen: usize) -> DisplayText {
 }
 
 /// Siblings with the same title get a deterministic suffix, " (২)", " (৩)", ..., never merged.
-fn disambiguate_titles(nodes: &mut [Node]) {
+pub(crate) fn disambiguate_titles(nodes: &mut [Node]) {
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
     for node in nodes.iter_mut() {
         let seen = count.entry(node.title.as_str().to_owned()).or_insert(0);
