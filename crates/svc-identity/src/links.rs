@@ -194,6 +194,30 @@ pub(crate) async fn issue(
     queue_mail(connection, key, (issue, &fresh)).await
 }
 
+/// Stores a new link for a host command and returns its token, which the operator carries to
+/// the person by hand: no mail request and no event, so the token lives nowhere but the output.
+pub(crate) async fn issue_for_host(
+    connection: &mut PgConnection,
+    request: Request<'_>,
+    purpose: Purpose,
+) -> Result<String, LinkError> {
+    sqlx::query(
+        "update links set state = 'superseded' where user_id = $1 and purpose = $2 and state = 'issued'",
+    )
+    .bind(request.target)
+    .bind(purpose.as_str())
+    .execute(&mut *connection)
+    .await?;
+    let fresh = fresh(request)?;
+    let issue = Issue {
+        request,
+        purpose,
+        language: "",
+    };
+    store_link(connection, issue, &fresh).await?;
+    Ok(fresh.token)
+}
+
 /// True when the token starts with the hex of the nonce stored with the link.
 pub(crate) fn nonce_matches(token: &str, nonce: &[u8]) -> bool {
     token.starts_with(&to_hex(nonce))

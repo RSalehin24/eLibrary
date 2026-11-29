@@ -86,4 +86,4 @@ Written (inside the change transaction) then Visible (committed, ordered by `cur
 
 ## Admin host commands (REQ-IDN-032, 033)
 
-`admin-reset` and `seed-first-admin`: DryRun (default, prints the plan) then Applied only with an explicit flag; seed refuses when an admin exists; reset sets a one-time setup link, never a password; every run is audited.
+`admin-reset` and `seed-first-admin`: DryRun (default, prints the plan) then Applied only with an explicit flag; seed refuses when an admin exists in any state (and when the address has an account); reset sets a one-time setup link, never a password; every applied run is audited and a dry run writes nothing. The setup link is an `invite` link stored by hash without a mail request or event; its token is shown once on stdout.

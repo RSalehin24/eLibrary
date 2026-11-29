@@ -2101,6 +2101,7 @@ dependencies = [
  "domain-credentials",
  "domain-text",
  "platform-config",
+ "platform-db",
  "platform-http",
  "platform-obs",
  "platform-random",

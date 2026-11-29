@@ -10,6 +10,8 @@ mod cookie;
 mod credential_links;
 mod export;
 mod grants;
+pub mod host_cli;
+pub mod host_commands;
 pub mod http;
 pub mod internal_authz;
 pub mod internal_reads;
