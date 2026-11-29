@@ -5,6 +5,7 @@
 mod dates;
 mod duplicate;
 mod labels;
+mod orgs;
 mod people;
 mod split;
 
@@ -14,5 +15,6 @@ pub use duplicate::{
     classify_match,
 };
 pub use labels::{Field, InfoLine, Labels, Role, parse_info_line};
+pub use orgs::{Org, OrgLexicons, OrgVerdict, assess_org};
 pub use people::{Credit, NameLexicons, Person, Verdict, assess, credits};
 pub use split::split_list;
