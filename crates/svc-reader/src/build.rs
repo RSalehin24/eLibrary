@@ -9,13 +9,13 @@ use std::time::Duration;
 use axum::http::Method;
 use platform_internal_http::SignedCall;
 use platform_time::Instant;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::epub::{Structure, parse};
 use crate::epub_zip::Limits;
 use crate::events::Hub;
+use crate::hash::sha256_hex;
 use crate::retry::wait_after;
 
 /// How long a claim holds before another worker may take the job (a crashed build is retried).
@@ -166,17 +166,6 @@ fn check_and_parse(bytes: &[u8], expected: &str) -> Result<Structure, Stop> {
         return Err(Stop::Permanent("hash_mismatch"));
     }
     parse(bytes, Limits::default()).map_err(|error| Stop::Permanent(error.code()))
-}
-
-/// The lowercase hex SHA-256 of `bytes`, the form stored with a copy.
-#[must_use]
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        out.extend(char::from_digit(u32::from(byte >> 4), 16));
-        out.extend(char::from_digit(u32::from(byte & 15), 16));
-    }
-    out
 }
 
 /// Ends the copy Failed (only if it is still Building) and drops its job.

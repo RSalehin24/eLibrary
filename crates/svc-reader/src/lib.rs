@@ -14,10 +14,16 @@ pub mod epub_toc;
 pub(crate) mod epub_xml;
 pub mod epub_zip;
 pub mod events;
+pub mod hash;
+pub mod links;
+mod markup;
+pub mod resources;
 pub mod retry;
 pub mod runner;
 pub mod section_id;
+pub mod sections;
 pub mod text_layer;
+mod xhtml;
 
 /// The `reader` database schema, embedded; applied only by the `migrate` one-shot.
 pub static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");

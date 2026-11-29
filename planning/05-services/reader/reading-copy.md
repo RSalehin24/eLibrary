@@ -32,13 +32,19 @@ Determinism: output is a pure function of the EPUB bytes and `parser_version` (s
 - Links go through a `LinkMap` supplied by the reader: only relative references reach it, every absolute URL (`https:`, `mailto:`, `javascript:`, `data:`) is dropped by the sanitizer itself. The reader's map answers `#section:<section_id>[#fragment]` for another spine document, `#resource:<sha256>` for a package resource, and keeps `#fragment` inside a section; anything else is dropped. A map must return its own answers unchanged, which is what makes the profile idempotent.
 - `epub:type` is not carried over yet (the spec maps it to `data-` attributes; nothing uses it so far). Ids are not namespaced per section: web must render each chapter in its own scope. A section over 8 MiB is refused (`MAX_SECTION_BYTES`, provisional).
 
+### Sections and resources as built (`svc_reader::sections::build_body`, 2026-11-29)
+
+- Every spine document (first occurrence of each path) is read (8 MiB at most), must be UTF-8 (else `parse_error`), reduced to the inside of `<body>` (a document with no body is taken whole), self-closing non-void elements such as `<a id="x"/>` are written out before sanitizing, and the result goes through `sanitize_reading` with the reader's links. Section id: UUIDv5 over the book id and the archive path.
+- Images come from manifest items of type `image/*`: read by manifest path (10 MiB each, 64 MiB together, else `package_too_large`), media type from the bytes (JPEG, PNG, GIF, WebP), id the SHA-256 of the bytes, identical bytes stored once. A missing, oversized or unrecognised image is skipped and the reference to it is dropped; SVG is skipped until decided. Only images that a section refers to are kept.
+- Link forms: `#fragment`, `#section:<section_id>[#fragment]`, `#resource:<sha256>`; any reference that names nothing of this book is dropped.
+
 ## Package contract (REQ-RDR-008, 025)
 
 One response, shape in the [HTTP contract](../../07-contracts/http/reader.md): `{book_id, version_id, parser_version, manifest, toc, chapters[{id, title, html}], resources[{id, media_type, sha256, data}]}`. Served only after identity verification with redemption; `private, no-store`, nosniff and a CSP that forbids script and external loads. No per-chapter route, no EPUB route.
 
 ## Rendering contract with web
 
-Web renders the package with its own renderer (REQ-RDR-020, 021, 022). Theming uses CSS variables on the container; web never forces `!important` colours on book content. Publisher CSS policy (proposal): external and embedded stylesheets are not kept; a reduced inline-style allow-list (text alignment, indent, weight, style, margins, in relative units) is retained. Fonts embedded in the EPUB are kept for Bengali fidelity; web provides Bengali-tuned defaults.
+Web renders the package with its own renderer (REQ-RDR-020, 021, 022). Theming uses CSS variables on the container; web never forces `!important` colours on book content. Publisher CSS policy (proposal): external and embedded stylesheets are not kept; a reduced inline-style allow-list (text alignment, indent, weight, style, margins, in relative units) is retained. Fonts embedded in the EPUB are not packaged: without publisher CSS (D-126) nothing could reference them (I-38), so web provides Bengali-tuned defaults.
 
 ## Decided items (owner, 2026-11-29)
 

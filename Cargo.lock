@@ -2214,6 +2214,7 @@ name = "svc-reader"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "domain-html",
  "platform-config",
  "platform-http",
  "platform-internal-http",

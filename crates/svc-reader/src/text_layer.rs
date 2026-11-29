@@ -15,6 +15,8 @@
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::markup::{split_at_tag, tag_end};
+
 /// Elements whose start and end are block boundaries.
 const BLOCKS: [&str; 41] = [
     "p",
@@ -73,11 +75,6 @@ pub fn text_layer(html: &str) -> String {
     out.nfc().collect()
 }
 
-/// The text before the next `<` and the text from it on; `None` when there is no tag left.
-fn split_at_tag(text: &str) -> Option<(&str, &str)> {
-    text.find('<').and_then(|at| text.split_at_checked(at))
-}
-
 /// Number of UTF-16 code units in `text`: the unit of every anchor offset.
 #[must_use]
 pub fn utf16_len(text: &str) -> usize {
@@ -98,24 +95,6 @@ fn tag<'a>(out: &mut String, tail: &'a str) -> &'a str {
         element(out, inner);
     }
     after.unwrap_or("")
-}
-
-/// Index of the `>` that closes the tag, skipping quoted attribute values.
-fn tag_end(tail: &str) -> Option<usize> {
-    let mut quote: Option<char> = None;
-    tail.char_indices().find_map(|(index, found)| {
-        let closes = found == '>' && quote.is_none();
-        quote = next_quote(quote, found);
-        closes.then_some(index)
-    })
-}
-
-fn next_quote(open: Option<char>, found: char) -> Option<char> {
-    match open {
-        Some(current) if current == found => None,
-        Some(_) => open,
-        None => matches!(found, '"' | '\'').then_some(found),
-    }
 }
 
 /// Applies rules 2 and 3 to the inside of one tag (`p class="x"`, `/p`, `br`).
