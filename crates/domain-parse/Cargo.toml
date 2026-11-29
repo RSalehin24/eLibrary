@@ -11,3 +11,6 @@ workspace = true
 
 [dependencies]
 html5ever = "0.40.1"
+domain-document = { path = "../domain-document" }
+domain-html = { path = "../domain-html" }
+domain-text = { path = "../domain-text" }

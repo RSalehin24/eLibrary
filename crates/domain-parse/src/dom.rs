@@ -143,6 +143,12 @@ pub struct Dom {
 }
 
 impl Dom {
+    /// The document node itself.
+    #[must_use]
+    pub fn document(&self) -> Rc<Node> {
+        Rc::clone(&self.root)
+    }
+
     /// Every node below the document, parents before children, siblings in order. Iterative.
     #[must_use]
     pub fn walk(&self) -> Vec<WalkItem> {

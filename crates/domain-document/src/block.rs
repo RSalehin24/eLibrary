@@ -124,6 +124,12 @@ impl Marks {
         Self(self.0 | mark.bit())
     }
 
+    /// This set with `mark` added when `on`.
+    #[must_use]
+    pub fn with_if(self, mark: Mark, on: bool) -> Self {
+        Self(self.0 | (mark.bit() * u8::from(on)))
+    }
+
     #[must_use]
     pub fn has(self, mark: Mark) -> bool {
         self.0 & mark.bit() != 0

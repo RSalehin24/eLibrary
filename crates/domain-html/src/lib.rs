@@ -18,6 +18,8 @@ pub use reading::{LinkMap, MAX_SECTION_BYTES, sanitize_reading};
 /// Largest accepted preview input (limits table, provisional, assistant proposal). Ammonia does
 /// not bound depth or node count, so the input size bounds the work instead.
 pub const MAX_PREVIEW_BYTES: usize = 512 * 1024;
+/// Largest inline markup of one block.
+pub const MAX_INLINE_BYTES: usize = 256 * 1024;
 
 /// Which allow-list applies. Only the book preview exists so far; the reader's whole-book profile
 /// and ingestion's inline profile come with those services.
@@ -27,18 +29,24 @@ pub enum Profile {
     /// headings, paragraphs, lists, quotes and inline emphasis; no links, images, URLs, ids or
     /// classes. The cover and metadata are served by their own routes.
     Preview,
+    /// The inline markup of one block read from a source page (block-ir README): emphasis,
+    /// line breaks, superscript, subscript, ruby and links that are `http`, `https` or an
+    /// in-page `#anchor`; no ids, classes, styles or other URLs.
+    Inline,
 }
 
 impl Profile {
     fn max_bytes(self) -> usize {
         match self {
             Self::Preview => MAX_PREVIEW_BYTES,
+            Self::Inline => MAX_INLINE_BYTES,
         }
     }
 
     fn builder(self) -> &'static Builder<'static> {
         match self {
             Self::Preview => &PREVIEW,
+            Self::Inline => &INLINE,
         }
     }
 }
@@ -140,6 +148,35 @@ static PREVIEW: LazyLock<Builder<'static>> = LazyLock::new(|| {
     builder
 });
 
+const INLINE_TAGS: [&str; 11] = [
+    "strong", "em", "b", "i", "a", "br", "sup", "sub", "ruby", "rt", "rp",
+];
+
+/// A relative reference is kept only when it is an in-page anchor.
+fn anchor_only(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+    url.starts_with('#')
+        .then_some(std::borrow::Cow::Borrowed(url))
+}
+
+static INLINE: LazyLock<Builder<'static>> = LazyLock::new(|| {
+    let mut builder = Builder::empty();
+    builder
+        .tags(INLINE_TAGS.into_iter().collect())
+        .clean_content_tags(REMOVED_WITH_CONTENT.into_iter().collect())
+        .generic_attributes(["lang", "dir"].into_iter().collect())
+        .generic_attribute_prefixes(HashSet::new())
+        .tag_attributes(HashMap::from([("a", HashSet::from(["href"]))]))
+        .tag_attribute_values(HashMap::new())
+        .set_tag_attribute_values(HashMap::new())
+        .allowed_classes(HashMap::new())
+        .url_schemes(HashSet::from(["http", "https"]))
+        .url_relative(UrlRelative::Custom(Box::new(anchor_only)))
+        .link_rel(Some("noopener noreferrer nofollow"))
+        .id_prefix(None)
+        .strip_comments(true);
+    builder
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +219,35 @@ mod tests {
     #[test]
     fn escapes_text_that_looks_like_markup() {
         assert_eq!(preview("<p>&lt;script&gt;</p>"), "<p>&lt;script&gt;</p>");
+    }
+
+    fn inline(input: &str) -> String {
+        sanitize(Profile::Inline, input).map_or_else(|e| e.to_string(), SafeHtml::into_string)
+    }
+
+    #[test]
+    fn inline_keeps_emphasis_breaks_and_safe_links_only() {
+        assert_eq!(inline("<strong>ক</strong><br>খ"), "<strong>ক</strong><br>খ");
+        assert_eq!(
+            inline("<a href=\"https://e.example/x\" onclick=\"x()\">l</a>"),
+            "<a href=\"https://e.example/x\" rel=\"noopener noreferrer nofollow\">l</a>"
+        );
+        assert_eq!(
+            inline("<a href=\"#note1\">১</a>"),
+            "<a href=\"#note1\" rel=\"noopener noreferrer nofollow\">১</a>"
+        );
+        assert_eq!(
+            inline("<a href=\"javascript:alert(1)\">l</a>"),
+            "<a rel=\"noopener noreferrer nofollow\">l</a>"
+        );
+        assert_eq!(
+            inline("<a href=\"other.html\">l</a>"),
+            "<a rel=\"noopener noreferrer nofollow\">l</a>"
+        );
+        assert_eq!(
+            inline("<p class=\"c\">t</p><img src=\"x\"><script>1</script>"),
+            "t"
+        );
     }
 
     #[test]

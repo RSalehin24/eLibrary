@@ -484,6 +484,9 @@ dependencies = [
 name = "domain-parse"
 version = "0.1.0"
 dependencies = [
+ "domain-document",
+ "domain-html",
+ "domain-text",
  "html5ever",
 ]
 
