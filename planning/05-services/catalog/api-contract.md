@@ -2,7 +2,7 @@
 
 Status: DRAFT
 
-The endpoint list is owned by [07-contracts/http/catalog.md](../../07-contracts/http/catalog.md) (31 public routes, 7 internal routes plus health, ready, contract). This page does not repeat it; it records how the service honours the cross-cutting rules.
+The endpoint list is owned by [07-contracts/http/catalog.md](../../07-contracts/http/catalog.md) (31 public routes, 8 internal routes plus health, ready, contract). This page does not repeat it; it records how the service honours the cross-cutting rules.
 
 ## Surfaces
 
@@ -21,7 +21,7 @@ The endpoint list is owned by [07-contracts/http/catalog.md](../../07-contracts/
 - **Concurrency**: `If-Match: <revision>`; stale gives `412 stale_revision`; no merging.
 - **Errors**: `validation_failed`, `stale_revision`, `slug_taken`, `no_credit`, `invalid_transition`, `duplicate_saved_filter`, `limit_exceeded`, `kindle_not_available`, `export_too_large`, `conflict`; envelope and statuses in the [error catalog](../../07-contracts/error-catalog.md).
 - **Pagination**: keyset with opaque `after` and `snapshot` tokens; default 24, max 100 (provisional, O-7).
-- **Idempotency**: `POST /internal/books/{id}/versions` on the build identity `(book_id, build_hash)`; `PUT/DELETE /shelf/{slug}` idempotent; Kindle send on `Idempotency-Key`; status callback on `(request id, status)`.
+- **Idempotency**: `POST /internal/books/{id}/versions` on the build identity `(book_id, build_hash)`, artifacts staged first by `PUT /internal/books/{id}/staged/{sha256}` (write-once by hash, D-121); `PUT/DELETE /shelf/{slug}` idempotent; Kindle send on `Idempotency-Key`; status callback on `(request id, status)`.
 - **Own data export** (D-55): `GET /me/export` returns shelf entries and saved filters as JSON, session scope, owner only.
 - **CSV export**: streamed, same filter and snapshot as the list, cell neutralization for `=`, `+`, `-`, `@`, row cap (provisional 5,000), audited. Scope **OPEN (O-4)**.
 - **Files**: never served by Caddy or the gateway; catalog streams after its own scope and state check, with `Range` ([files](files.md)).

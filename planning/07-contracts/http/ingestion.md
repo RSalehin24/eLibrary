@@ -82,4 +82,4 @@ A re-sync writes only source-owned fields; an empty or failed fetch resolves not
 
 Also on the internal port: `GET /internal/health`, `GET /internal/ready`, `GET /internal/contract`. The worker container serves only the internal port.
 
-Calls out: identity `POST /internal/check` (`operate`) per request; catalog `POST /internal/books/{id}/versions` to publish a gate-passing build, `POST /internal/books/match` for duplicate matching, `GET /internal/books` for resync; consumes catalog events `book.published`, `book.unpublished`, `book.version_changed` (`replaced`). A 4xx from catalog's publish call becomes `catalog_rejected` (a hold in the review queue).
+Calls out: identity `POST /internal/check` (`operate`) per request; catalog `PUT /internal/books/{id}/staged/{sha256}` per artifact then `POST /internal/books/{id}/versions` to publish a gate-passing build (D-121), `POST /internal/books/match` for duplicate matching, `GET /internal/books` for resync; consumes catalog events `book.published`, `book.unpublished`, `book.version_changed` (`replaced`). A 4xx from catalog's publish call becomes `catalog_rejected` (a hold in the review queue).

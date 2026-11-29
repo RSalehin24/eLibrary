@@ -16,7 +16,46 @@ pub(crate) enum Failure {
     NotFound,
     /// The slug is an old one; the book now has this slug.
     Moved(String),
+    /// An internal call without a valid service token, or from a caller the route does not serve.
+    ServiceToken,
+    /// The body is above the route's size cap.
+    BodyTooLarge,
+    /// The book is deleted, so nothing can be published to it.
+    InvalidTransition,
+    /// A catalog refusal from the error catalog's "Catalog" table.
+    Catalog(CatalogCode),
     Internal,
+}
+
+/// The catalog-specific codes this stage returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogCode {
+    NoCredit,
+    SlugTaken,
+    /// Internal publish: checksum, size or type mismatch, or an artifact that was never staged.
+    InvalidArtifact,
+}
+
+impl CatalogCode {
+    fn parts(self) -> (StatusCode, &'static str, &'static str) {
+        match self {
+            Self::NoCredit => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no_credit",
+                "A published book needs a writer, translator, editor or compiler credit.",
+            ),
+            Self::SlugTaken => (
+                StatusCode::CONFLICT,
+                "slug_taken",
+                "The slug is already used.",
+            ),
+            Self::InvalidArtifact => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_artifact",
+                "An artifact is missing or does not match its checksum, size or type.",
+            ),
+        }
+    }
 }
 
 impl From<std::io::Error> for Failure {
@@ -38,6 +77,13 @@ struct Redirect<'a> {
     redirect_to: &'a str,
 }
 
+impl CatalogCode {
+    fn respond(self) -> Response {
+        let (status, code, message) = self.parts();
+        coded(status, &body(code, message, None))
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
@@ -47,29 +93,45 @@ impl IntoResponse for Failure {
                 "The request has a field that is not valid.",
                 Some(field),
             ),
-            Self::NotFound => envelope(CommonErrorCode::NotFound, "There is no such book.", None),
-            Self::Internal => envelope(
-                CommonErrorCode::InternalError,
-                "Something went wrong.",
-                None,
+            Self::Catalog(code) => code.respond(),
+            Self::NotFound => plain(CommonErrorCode::NotFound, "There is no such book."),
+            // why: the error catalog maps a caller the route does not serve to 401 as well.
+            Self::ServiceToken => plain(
+                CommonErrorCode::ServiceTokenInvalid,
+                "The service token is missing or not valid.",
             ),
+            Self::BodyTooLarge => plain(CommonErrorCode::BodyTooLarge, "The body is too large."),
+            Self::InvalidTransition => plain(CommonErrorCode::InvalidTransition, "Book deleted."),
+            Self::Internal => plain(CommonErrorCode::InternalError, "Something went wrong."),
         }
     }
 }
 
+fn plain(code: CommonErrorCode, message: &str) -> Response {
+    envelope(code, message, None)
+}
+
 fn envelope(code: CommonErrorCode, message: &str, field: Option<&str>) -> Response {
-    let body = ErrorEnvelope {
+    let status =
+        StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    coded(status, &body(code.as_str(), message, field))
+}
+
+fn body(code: &str, message: &str, field: Option<&str>) -> ErrorEnvelope {
+    ErrorEnvelope {
         error: ErrorBody {
-            code: code.as_str().to_owned(),
+            code: code.to_owned(),
             message: message.to_owned(),
             // why: the gateway does not pass a request id yet.
             request_id: String::new(),
             details: field.map(|name| serde_json::json!({ "fields": [name] })),
         },
-    };
-    let status =
-        StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, Json(body)).into_response()
+    }
+}
+
+/// An error envelope; never cached.
+fn coded(status: StatusCode, envelope: &ErrorEnvelope) -> Response {
+    internal_json(status, envelope)
 }
 
 fn moved(slug: &str) -> Response {
@@ -118,5 +180,14 @@ pub(crate) fn public_json<T: Serialize>(body: &T) -> Response {
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static(PUBLIC_CACHE));
+    response
+}
+
+/// An internal JSON body; never cached.
+pub(crate) fn internal_json<T: Serialize>(status: StatusCode, body: &T) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }

@@ -23,13 +23,20 @@ impl BlobId {
         well_formed.then(|| Self(text.to_owned()))
     }
 
-    pub(crate) fn of(bytes: &[u8]) -> Self {
+    #[must_use]
+    pub fn of(bytes: &[u8]) -> Self {
         Self(hex(&Sha256::digest(bytes)))
     }
 
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// `ab/cd/<sha256>`: where the blob lives under the store root, as recorded in `assets`.
+    pub(crate) fn storage_path(&self) -> String {
+        let hex = self.as_str();
+        format!("{}/{}/{hex}", &hex[..2], &hex[2..4])
     }
 }
 
@@ -67,9 +74,7 @@ impl BlobStore {
 
     /// `ab/cd/<sha256>` under the root.
     fn path_of(&self, id: &BlobId) -> PathBuf {
-        let hex = id.as_str();
-        let (first, rest) = hex.split_at(2);
-        self.root.join(first).join(&rest[..2]).join(hex)
+        self.root.join(id.storage_path())
     }
 
     /// Stores `bytes` and returns their id. Writing the same bytes again changes nothing; a blob

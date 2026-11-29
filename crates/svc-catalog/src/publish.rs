@@ -1,0 +1,448 @@
+//! Publish (intake) in one transaction (planning/05-services/catalog/versions.md, INV-CAT-021,
+//! 022): book shell if absent, version born `published`, assets, credits, history, the pointer
+//! switch, the events and the audit row commit together or not at all. Idempotent on
+//! `(book_id, build_hash)`: a replay returns the version the first call made.
+
+use domain_text::DisplayText;
+use platform_time::Instant;
+use serde::Serialize;
+use serde_json::{Value, json};
+use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction};
+use uuid::Uuid;
+
+use crate::blobs::BlobId;
+use crate::intake::{Credit, Intake};
+
+const ACTOR: &str = "service:ingestion";
+
+type Tx<'t> = Transaction<'t, Postgres>;
+
+/// The version a publish call made, or found on a replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Published {
+    pub(crate) book_id: Uuid,
+    pub(crate) version_id: Uuid,
+    pub(crate) version_no: i32,
+    pub(crate) state: String,
+}
+
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    Created(Published),
+    Replayed(Published),
+}
+
+#[derive(Debug)]
+pub(crate) enum PublishError {
+    SlugTaken,
+    BookDeleted,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for PublishError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// One verified file of the new version.
+#[derive(Debug, Clone)]
+pub(crate) struct Asset {
+    pub(crate) kind: &'static str,
+    pub(crate) sha256: BlobId,
+    pub(crate) size_bytes: i64,
+    pub(crate) media_type: &'static str,
+}
+
+/// A publish call: the book ingestion named, the checked metadata and the verified, stored files.
+pub(crate) struct Call<'a> {
+    pub(crate) book_id: Uuid,
+    pub(crate) intake: &'a Intake,
+    pub(crate) assets: &'a [Asset],
+    pub(crate) now: Instant,
+}
+
+/// The new version while its rows are written.
+struct Draft<'a> {
+    call: &'a Call<'a>,
+    version_id: Uuid,
+    version_no: i32,
+}
+
+/// The per-book counters, numbered under the book row lock.
+#[derive(Clone, Copy)]
+enum Counter {
+    Version,
+    Revision,
+}
+
+/// The version an earlier call made for this build, if any.
+pub(crate) async fn existing<'e>(
+    executor: impl PgExecutor<'e>,
+    book_id: Uuid,
+    build_hash: &BlobId,
+) -> Result<Option<Published>, sqlx::Error> {
+    let row = sqlx::query(
+        "select id, version_no, state from book_versions where book_id = $1 and build_hash = $2",
+    )
+    .bind(book_id)
+    .bind(build_hash.as_str())
+    .fetch_optional(executor)
+    .await?;
+    row.map(|row| published(book_id, &row)).transpose()
+}
+
+fn published(book_id: Uuid, row: &sqlx::postgres::PgRow) -> Result<Published, sqlx::Error> {
+    Ok(Published {
+        book_id,
+        version_id: row.try_get("id")?,
+        version_no: row.try_get("version_no")?,
+        state: row.try_get("state")?,
+    })
+}
+
+/// Publishes the build; the call's assets are already verified and stored in the blob store.
+pub(crate) async fn publish(pool: &PgPool, call: &Call<'_>) -> Result<Outcome, PublishError> {
+    let mut tx = pool.begin().await?;
+    ensure_book(&mut tx, call).await?;
+    let slug = lock_book(&mut tx, call.book_id).await?;
+    // why: a concurrent call for the same build may have committed between the pre-check and the lock.
+    if let Some(found) = existing(&mut *tx, call.book_id, &call.intake.build_hash).await? {
+        return Ok(Outcome::Replayed(found));
+    }
+    let draft = Draft {
+        call,
+        version_id: Uuid::now_v7(),
+        version_no: next_number(&mut tx, Counter::Version, call.book_id).await?,
+    };
+    let superseded = archive_published(&mut tx, call).await?;
+    write_version(&mut tx, &draft).await?;
+    write_events(&mut tx, &draft, (&slug, superseded)).await?;
+    tx.commit().await?;
+    Ok(Outcome::Created(Published {
+        book_id: call.book_id,
+        version_id: draft.version_id,
+        version_no: draft.version_no,
+        state: "published".to_owned(),
+    }))
+}
+
+/// The version row and everything that hangs off it, then the pointer switch.
+async fn write_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
+    insert_version(tx, draft).await?;
+    insert_assets(tx, draft).await?;
+    insert_credits(tx, draft.version_id, &draft.call.intake.credits).await?;
+    insert_history(tx, draft).await?;
+    switch_pointer(tx, draft).await
+}
+
+/// `book.published`, `book.version_changed` (`replaced`) when an older version was superseded,
+/// and the audit row.
+async fn write_events(
+    tx: &mut Tx<'_>,
+    draft: &Draft<'_>,
+    (slug, superseded): (&str, Option<Uuid>),
+) -> Result<(), sqlx::Error> {
+    let call = draft.call;
+    let epub = call.assets.iter().find(|asset| asset.kind == "epub");
+    let payload = json!({
+        "book_id": call.book_id, "slug": slug, "version_id": draft.version_id,
+        "version_no": draft.version_no, "epub_sha256": epub.map(|asset| asset.sha256.as_str()),
+    });
+    insert_event(tx, draft, ("book.published", payload)).await?;
+    if superseded.is_some() {
+        let payload = json!({
+            "book_id": call.book_id, "version_id": draft.version_id, "change": "replaced",
+        });
+        insert_event(tx, draft, ("book.version_changed", payload)).await?;
+    }
+    insert_audit(tx, draft, superseded).await
+}
+
+/// Creates the book with ingestion's id (D-85) unless it exists; a slug of another book refuses.
+async fn ensure_book(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<(), PublishError> {
+    let slug = call.intake.slug.as_str();
+    let created = sqlx::query(
+        "insert into books (id, slug, created_at, updated_at) values ($1, $2, $3, $3)
+         on conflict (id) do nothing",
+    )
+    .bind(call.book_id)
+    .bind(slug)
+    .bind(call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await
+    .map_err(slug_conflict)?
+    .rows_affected();
+    if created == 0 {
+        return Ok(());
+    }
+    sqlx::query("insert into book_slugs (slug, book_id, created_at) values ($1, $2, $3)")
+        .bind(slug)
+        .bind(call.book_id)
+        .bind(call.now.to_offset_date_time())
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+        .map_err(slug_conflict)
+}
+
+/// A unique violation on a slug means another book holds it, now or formerly (INV-CAT-005).
+fn slug_conflict(error: sqlx::Error) -> PublishError {
+    let taken = error.as_database_error().is_some_and(|db| {
+        db.is_unique_violation()
+            && matches!(
+                db.constraint(),
+                Some("books_slug_unique" | "book_slugs_pkey")
+            )
+    });
+    if taken {
+        PublishError::SlugTaken
+    } else {
+        PublishError::Database(error)
+    }
+}
+
+/// Serializes publishes of one book and returns its current slug; a deleted book refuses.
+async fn lock_book(tx: &mut Tx<'_>, book_id: Uuid) -> Result<String, PublishError> {
+    let row = sqlx::query(
+        "select slug, deleted_at is not null as deleted from books where id = $1 for update",
+    )
+    .bind(book_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if row.try_get::<bool, _>("deleted")? {
+        return Err(PublishError::BookDeleted);
+    }
+    Ok(row.try_get("slug")?)
+}
+
+/// The next value of a per-book counter; the book row lock makes it race free.
+async fn next_number(tx: &mut Tx<'_>, counter: Counter, book_id: Uuid) -> Result<i32, sqlx::Error> {
+    let sql = match counter {
+        Counter::Version => {
+            "select coalesce(max(version_no), 0) + 1 from book_versions where book_id = $1"
+        }
+        Counter::Revision => {
+            "select coalesce(max(revision_no), 0) + 1 from metadata_revisions where book_id = $1"
+        }
+    };
+    sqlx::query_scalar(sql)
+        .bind(book_id)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+/// The published version becomes `archived(superseded)` first: one published version per book.
+async fn archive_published(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "update book_versions set state = 'archived', archived_reason = 'superseded',
+             state_changed_at = $2
+         where book_id = $1 and state = 'published' returning id",
+    )
+    .bind(call.book_id)
+    .bind(call.now.to_offset_date_time())
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+async fn insert_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
+    let Call { intake, .. } = draft.call;
+    sqlx::query(
+        "insert into book_versions (id, book_id, version_no, state, title, subtitle, language,
+             edition_label, summary, preview_chars, build_hash, source_hash, builder_version,
+             ingestion_request_id, created_by, created_at, state_changed_at)
+         values ($1, $2, $3, 'published', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)",
+    )
+    .bind(draft.version_id)
+    .bind(draft.call.book_id)
+    .bind(draft.version_no)
+    .bind(intake.title.as_str())
+    .bind(intake.subtitle.as_ref().map(DisplayText::as_str))
+    .bind(intake.language.as_str())
+    .bind(intake.edition_label.as_ref().map(DisplayText::as_str))
+    .bind(intake.summary.as_ref().map(DisplayText::as_str))
+    .bind(intake.preview_chars)
+    .bind(intake.build_hash.as_str())
+    .bind(intake.source_hash.as_str())
+    .bind(&intake.builder_version)
+    .bind(intake.ingestion_request_id.as_deref())
+    .bind(ACTOR)
+    .bind(draft.call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}
+
+async fn insert_assets(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
+    for asset in draft.call.assets {
+        insert_asset(tx, draft, asset).await?;
+    }
+    Ok(())
+}
+
+async fn insert_asset(
+    tx: &mut Tx<'_>,
+    draft: &Draft<'_>,
+    asset: &Asset,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into assets (id, version_id, kind, sha256, size_bytes, media_type,
+             storage_path, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(draft.version_id)
+    .bind(asset.kind)
+    .bind(asset.sha256.as_str())
+    .bind(asset.size_bytes)
+    .bind(asset.media_type)
+    .bind(asset.sha256.storage_path())
+    .bind(draft.call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}
+
+/// Each name becomes an agent on publish, deduplicated by exact key; the sent name stays as
+/// `raw_name`. Ordinals count within a role in the order sent.
+async fn insert_credits(
+    tx: &mut Tx<'_>,
+    version_id: Uuid,
+    credits: &[Credit],
+) -> Result<(), sqlx::Error> {
+    for (index, credit) in credits.iter().enumerate() {
+        let agent = agent_for(tx, credit).await?;
+        let ordinal = credits
+            .iter()
+            .take(index)
+            .filter(|earlier| earlier.role == credit.role)
+            .count();
+        sqlx::query(
+            "insert into credits (version_id, agent_id, raw_name, role, ordinal)
+             values ($1, $2, $3, $4, $5)",
+        )
+        .bind(version_id)
+        .bind(agent)
+        .bind(credit.name.as_str())
+        .bind(credit.role.as_str())
+        .bind(i16::try_from(ordinal).unwrap_or(i16::MAX))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn agent_for(tx: &mut Tx<'_>, credit: &Credit) -> Result<Uuid, sqlx::Error> {
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "select id from agents where exact_key = $1 and merged_into is null order by id limit 1",
+    )
+    .bind(credit.key.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    let id = Uuid::now_v7();
+    sqlx::query("insert into agents (id, kind, display_name, exact_key) values ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(credit.role.agent_kind())
+        .bind(credit.name.as_str())
+        .bind(credit.key.as_str())
+        .execute(&mut **tx)
+        .await?;
+    Ok(id)
+}
+
+/// The source-owned metadata as sent, for the history row.
+fn snapshot(intake: &Intake) -> Value {
+    let credits: Vec<Value> = intake
+        .credits
+        .iter()
+        .map(|credit| json!({ "role": credit.role.as_str(), "name": credit.name.as_str() }))
+        .collect();
+    json!({
+        "title": intake.title.as_str(),
+        "subtitle": intake.subtitle.as_ref().map(DisplayText::as_str),
+        "language": intake.language.as_str(),
+        "edition_label": intake.edition_label.as_ref().map(DisplayText::as_str),
+        "summary": intake.summary.as_ref().map(DisplayText::as_str),
+        "credits": credits,
+    })
+}
+
+/// One history row with source `ingestion`; a new book's first row has nothing to diff against,
+/// so `changes` is the whole snapshot.
+async fn insert_history(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
+    let revision_no = next_number(tx, Counter::Revision, draft.call.book_id).await?;
+    sqlx::query(
+        "insert into metadata_revisions (id, book_id, version_id, revision_no, source, changed_by,
+             changed_at, changes, snapshot)
+         values ($1, $2, $3, $4, 'ingestion', $5, $6, $7, $7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(draft.call.book_id)
+    .bind(draft.version_id)
+    .bind(revision_no)
+    .bind(ACTOR)
+    .bind(draft.call.now.to_offset_date_time())
+    .bind(snapshot(draft.call.intake))
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}
+
+async fn switch_pointer(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update books set current_version_id = $2, latest_version_id = $2, updated_at = $3,
+             revision = revision + 1
+         where id = $1",
+    )
+    .bind(draft.call.book_id)
+    .bind(draft.version_id)
+    .bind(draft.call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}
+
+async fn insert_event(
+    tx: &mut Tx<'_>,
+    draft: &Draft<'_>,
+    (kind, payload): (&'static str, Value),
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into events (id, type, v, subject_id, request_id, payload, at)
+         values ($1, $2, 1, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(kind)
+    .bind(draft.call.book_id)
+    .bind(draft.call.intake.ingestion_request_id.as_deref())
+    .bind(payload)
+    .bind(draft.call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}
+
+async fn insert_audit(
+    tx: &mut Tx<'_>,
+    draft: &Draft<'_>,
+    superseded: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    let details = json!({
+        "book_id": draft.call.book_id, "version_no": draft.version_no,
+        "build_hash": draft.call.intake.build_hash.as_str(), "superseded": superseded,
+    });
+    sqlx::query(
+        "insert into audit_log (at, actor, action, target, details)
+         values ($1, $2, 'book.publish', $3, $4)",
+    )
+    .bind(draft.call.now.to_offset_date_time())
+    .bind(ACTOR)
+    .bind(draft.version_id.to_string())
+    .bind(details)
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+}

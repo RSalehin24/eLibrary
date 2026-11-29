@@ -8,10 +8,13 @@ use axum::http::header::IF_NONE_MATCH;
 use axum::response::Response;
 use axum::routing::get;
 use contracts_http::Page;
-use platform_config::{ConfigError, EnvSource};
+use platform_config::EnvSource;
+use platform_time::SystemClock;
 use sqlx::PgPool;
 
 use crate::blobs::BlobStore;
+pub use crate::internal::Internal;
+use crate::internal::{self, peer_verifier};
 use crate::reply::{Failure, not_modified, public_image, public_json};
 use crate::slug::SlugParam;
 use crate::store::{self, Cursor, Lookup};
@@ -36,12 +39,29 @@ struct AppState {
     blobs: BlobStore,
 }
 
-/// The routes under `/api/catalog` with the blob store named by `ELIBRARY_BLOB_ROOT`.
+type BuildError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The routes under `/api/catalog` and `/internal` with the blob store named by
+/// `ELIBRARY_BLOB_ROOT` and the peer token keys of `ELIBRARY_SERVICE_CALLERS` (D-101).
 ///
 /// # Errors
-/// The blob root is missing or not a directory.
-pub fn routes(pool: PgPool) -> Result<Router, ConfigError> {
-    Ok(routes_with(pool, BlobStore::from_config(&EnvSource)?))
+/// The blob root is missing or not a directory, or a peer key is malformed or unreadable.
+pub fn routes(pool: PgPool) -> Result<Router, BuildError> {
+    let blobs = BlobStore::from_config(&EnvSource)?;
+    let verifier = peer_verifier(&EnvSource)?;
+    let public = routes_with(pool.clone(), blobs.clone());
+    let internal = Internal {
+        pool,
+        blobs,
+        verifier,
+        clock: Box::new(SystemClock),
+    };
+    Ok(public.merge(internal_routes_with(internal)))
+}
+
+/// The routes under `/internal`, checking service tokens at the time `internal.clock` gives.
+pub fn internal_routes_with(internal: Internal) -> Router {
+    internal::routes(internal)
 }
 
 /// The routes under `/api/catalog`, ready to merge into the public router.
