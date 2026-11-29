@@ -9,5 +9,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+domain-document = { path = "../domain-document" }
+domain-ruleset = { path = "../domain-ruleset" }
+domain-text = { path = "../domain-text" }
+
 [dev-dependencies]
+domain-html = { path = "../domain-html" }
 proptest = "1.12.0"

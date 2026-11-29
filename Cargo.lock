@@ -464,6 +464,10 @@ dependencies = [
 name = "domain-classify"
 version = "0.1.0"
 dependencies = [
+ "domain-document",
+ "domain-html",
+ "domain-ruleset",
+ "domain-text",
  "proptest",
 ]
 
