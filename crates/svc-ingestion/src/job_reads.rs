@@ -151,6 +151,11 @@ pub(crate) async fn jobs_route(
     Ok(private_json(StatusCode::OK, &JobPage { items, next }))
 }
 
+/// One job by id.
+pub(crate) async fn load_job(pool: &PgPool, id: Uuid) -> Result<Option<JobView>, sqlx::Error> {
+    sqlx::query_as(JOB).bind(id).fetch_optional(pool).await
+}
+
 /// `GET /api/ingestion/jobs/{id}`.
 pub(crate) async fn job_route(
     State(signed): State<Arc<SignedIn>>,
@@ -158,11 +163,8 @@ pub(crate) async fn job_route(
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     operator(&headers, &signed).await?;
-    let found: Option<JobView> = sqlx::query_as(JOB)
-        .bind(id)
-        .fetch_optional(&signed.pool)
-        .await?;
-    found
+    load_job(&signed.pool, id)
+        .await?
         .map(|job| private_json(StatusCode::OK, &job))
         .ok_or(Failure::NotFound)
 }

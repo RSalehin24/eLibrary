@@ -38,7 +38,7 @@ fn options(body: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn failure(error: ActionError) -> Failure {
+pub(crate) fn failure(error: ActionError) -> Failure {
     match error {
         ActionError::Request(RequestError::NotFound) => Failure::NotFound,
         ActionError::Request(RequestError::NotAllowed { allowed, .. }) => {

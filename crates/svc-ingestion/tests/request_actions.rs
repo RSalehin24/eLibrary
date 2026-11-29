@@ -261,3 +261,64 @@ async fn unknown_or_unbuilt_actions_and_options_are_refused() -> Result<(), Fail
     );
     Ok(())
 }
+
+async fn job_post(app: &Router, job: &str, action: &str) -> Result<Answered, Failure> {
+    post(
+        app,
+        (&format!("/api/ingestion/jobs/{job}/{action}"), ""),
+        "unused",
+    )
+    .await
+}
+
+async fn only_job(pool: &PgPool, id: &str) -> Result<String, Failure> {
+    Ok(
+        sqlx::query_scalar("select id::text from jobs where request_id = $1::uuid")
+            .bind(id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn cancelling_a_job_cancels_its_request() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    let job = only_job(&pool, &id).await?;
+    let answered = job_post(&app, &job, "cancel").await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    assert_eq!(text(&answered, "state"), Some("cancelled"));
+    let shown = get(&app, &format!("/api/ingestion/requests/{id}"), true).await?;
+    assert_eq!(text(&shown, "status"), Some("cancelled"));
+    let again = job_post(&app, &job, "cancel").await?;
+    assert_eq!(
+        (again.status, again.code()),
+        (StatusCode::CONFLICT, Some("invalid_transition"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn retrying_a_failed_job_shows_the_new_job() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    let old = only_job(&pool, &id).await?;
+    failed(&pool, &id).await?;
+    let answered = job_post(&app, &old, "retry").await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    assert_eq!(text(&answered, "state"), Some("queued"));
+    assert_ne!(text(&answered, "id"), Some(old.as_str()));
+    let stale = job_post(&app, &old, "retry").await?;
+    assert_eq!(
+        (stale.status, stale.code()),
+        (StatusCode::CONFLICT, Some("invalid_transition")),
+        "the old job is history now"
+    );
+    let missing = job_post(&app, "00000000-0000-7000-8000-000000000999", "cancel").await?;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
