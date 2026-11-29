@@ -27,7 +27,7 @@ Catalog is the only service with the EPUB and cover files (REQ-CAT-020). Reader 
 |---|---|
 | Cover | public, `public, max-age=60`, ETag, nosniff, only for a visible book |
 | Preview | signed-in with `preview`; returns only the stored `PreviewArtifact`; no code path from a full document to it (REQ-CAT-019) |
-| EPUB download | `download` scope, published version only; `Range` streaming; audit row; `Content-Disposition` filename from the slug (REQ-CAT-023) |
+| EPUB download | `download` scope (identity `check`), published version only; `Range` streaming; `download_log` row and audit row `epub.download` in one transaction before the first byte (none for a `416` or a refusal); `Content-Disposition` filename `<slug>.epub`, with `filename*` for non-ASCII slugs (REQ-CAT-023); `private, no-store` |
 | EPUB for reader and notify | internal service token; published versions, or the reader's pending fetch of a just-published version |
 
 Honest limit: a user with `read` receives the whole book in the browser through the reader (D-28), so the `download` scope controls the EPUB file, not the ability to copy text. See [reader README](../reader/README.md).

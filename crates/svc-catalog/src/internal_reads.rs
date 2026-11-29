@@ -15,7 +15,7 @@ use axum::routing::get;
 use contracts_http::Page;
 use uuid::Uuid;
 
-use crate::blobs::BlobId;
+use crate::blobs::{BlobId, BlobStore};
 use crate::facts::{self, StoredEpub};
 use crate::internal::{Internal, caller_only, uuid_param};
 use crate::outbox;
@@ -106,13 +106,24 @@ async fn epub_route(
     let stored = facts::epub(&internal.pool, book, version)
         .await?
         .ok_or(Failure::NotFound)?;
-    let bytes = verified(&internal, &stored, version).await?;
-    let wanted = headers.get(RANGE).and_then(|value| value.to_str().ok());
-    Ok(epub_reply(&stored.blob, Bytes::from(bytes), wanted))
+    let bytes = verified(&internal.blobs, &stored, version).await?;
+    let span = range::span(wanted(&headers), length(&bytes));
+    Ok(epub_reply(&stored.blob, Bytes::from(bytes), span))
 }
 
-async fn verified(
-    internal: &Internal,
+/// The `Range` header, when it is text.
+pub(crate) fn wanted(headers: &HeaderMap) -> Option<&str> {
+    headers.get(RANGE).and_then(|value| value.to_str().ok())
+}
+
+pub(crate) fn length(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+}
+
+/// The whole EPUB once its bytes matched their hash; a blocked version or a missing file is a
+/// server fault and sends nothing (REQ-CAT-032).
+pub(crate) async fn verified(
+    blobs: &BlobStore,
     stored: &StoredEpub,
     version: Uuid,
 ) -> Result<Vec<u8>, Failure> {
@@ -120,16 +131,18 @@ async fn verified(
         tracing::error!(%version, "epub of a version with a failed file check was asked for");
         return Err(Failure::Internal);
     }
-    let found = internal.blobs.read(&stored.blob).await?;
+    let found = blobs.read(&stored.blob).await?;
     found.ok_or_else(|| {
         tracing::error!(%version, "epub file is missing");
         Failure::Internal
     })
 }
 
-fn epub_reply(blob: &BlobId, bytes: Bytes, wanted: Option<&str>) -> Response {
-    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let (status, body, content_range) = match range::span(wanted, len) {
+/// The EPUB reply for `span` of `bytes`: `200`, `206` with `Content-Range`, or `416`; never
+/// cached, never sniffed.
+pub(crate) fn epub_reply(blob: &BlobId, bytes: Bytes, span: Span) -> Response {
+    let len = length(&bytes);
+    let (status, body, content_range) = match span {
         Span::Whole => (StatusCode::OK, bytes, None),
         Span::Part { first, last } => (
             StatusCode::PARTIAL_CONTENT,

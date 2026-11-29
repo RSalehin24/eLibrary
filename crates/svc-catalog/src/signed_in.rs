@@ -1,5 +1,6 @@
 //! The signed-in routes under `/api/catalog` that the gateway forwards after identity allowed the
-//! session: the Kindle send and the user's own Kindle requests (REQ-CAT-029, INV-CAT-029). The
+//! session: the Kindle send and the user's own Kindle requests (REQ-CAT-029, INV-CAT-029), and the
+//! Files tab and EPUB download in `files`. The
 //! gateway's service token proves the stamped `X-User-Id`; the per-book decision is identity's
 //! (`/internal/check`), and anything but an Allow refuses.
 
@@ -17,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::blobs::BlobStore;
 use crate::epub::MAX_EPUB_BYTES;
+use crate::files;
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::internal::read_body;
 use crate::kindle_requests::{self, CreateError, Created, NewRequest, Target};
@@ -25,6 +28,7 @@ use crate::reply::{CatalogCode, Failure, private_json};
 use crate::slug::SlugParam;
 
 const GATEWAY: &str = "gateway";
+const KINDLE: &str = "kindle";
 const USER_ID: &str = "x-user-id";
 const REQUEST_ID: &str = "x-request-id";
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
@@ -36,10 +40,11 @@ const MAX_ADDRESS_INDEX: i64 = 4;
 /// of either.
 const MAX_KINDLE_BYTES: usize = MAX_EPUB_BYTES;
 
-/// What the signed-in routes need: the database, the verifier of the gateway's token, the clock
-/// and the link to identity.
+/// What the signed-in routes need: the database, the blob store, the verifier of the gateway's
+/// token, the clock and the link to identity.
 pub struct SignedIn {
     pub pool: PgPool,
+    pub blobs: BlobStore,
     pub verifier: Verifier,
     pub clock: Box<dyn Clock + Send + Sync>,
     pub identity: IdentityLink,
@@ -49,11 +54,12 @@ pub(crate) fn routes(signed: SignedIn) -> Router {
     Router::new()
         .route("/api/catalog/books/{slug}/kindle", post(send_route))
         .route("/api/catalog/books/{slug}/kindle-requests", get(list_route))
+        .merge(files::routes())
         .with_state(Arc::new(signed))
 }
 
 /// The user the gateway vouches for: a valid gateway token and a stamped user id.
-fn viewer(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
+pub(crate) fn viewer(headers: &HeaderMap, signed: &SignedIn) -> Result<Uuid, Failure> {
     let token = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -107,22 +113,32 @@ async fn target_of(pool: &PgPool, slug: &str) -> Result<Target, Failure> {
         .ok_or(Failure::NotFound)
 }
 
-/// Refuses unless identity allows `kindle` on this book.
-async fn allowed(signed: &SignedIn, user: Uuid, book: Uuid) -> Result<(), Failure> {
-    let question = (user, "kindle", book);
+/// Whether identity allows the scope on the book for the user: a book reason is a 404 and an
+/// unanswered check is a 503, never an allow.
+pub(crate) async fn may(signed: &SignedIn, question: (Uuid, &str, Uuid)) -> Result<bool, Failure> {
     match signed.identity.check(question, signed.clock.now()).await {
-        Ok(Decision::Allow) => Ok(()),
-        Ok(Decision::Deny(reason)) => Err(denied(&reason)),
+        Ok(Decision::Allow) => Ok(true),
+        Ok(Decision::Deny(reason)) if hides_book(&reason) => Err(Failure::NotFound),
+        Ok(Decision::Deny(_)) => Ok(false),
         Err(PeerDown) => Err(Failure::PeerUnavailable),
     }
 }
 
-/// Book reasons look like an unknown book (identity contract, deny reasons); the rest are 403.
-fn denied(reason: &str) -> Failure {
-    match reason {
-        "book_not_published" | "book_deleted" => Failure::NotFound,
-        _ => Failure::Forbidden,
+/// Refuses with `forbidden` unless identity allows the scope on the book.
+pub(crate) async fn allowed(
+    signed: &SignedIn,
+    question: (Uuid, &str, Uuid),
+) -> Result<(), Failure> {
+    if may(signed, question).await? {
+        Ok(())
+    } else {
+        Err(Failure::Forbidden)
     }
+}
+
+/// Book reasons look like an unknown book (identity contract, deny reasons); the rest are 403.
+fn hides_book(reason: &str) -> bool {
+    matches!(reason, "book_not_published" | "book_deleted")
 }
 
 #[derive(Serialize)]
@@ -142,7 +158,7 @@ async fn send_route(
     let key = idempotency_key(&parts.headers)?;
     let index = address_index(&read_body(body, MAX_SEND_BYTES).await?)?;
     let target = target_of(&signed.pool, &slug).await?;
-    allowed(&signed, user, target.book_id).await?;
+    allowed(&signed, (user, KINDLE, target.book_id)).await?;
     let new = NewRequest {
         user_id: user,
         target: &target,
@@ -211,7 +227,7 @@ async fn list_route(
 ) -> Result<Response, Failure> {
     let user = viewer(&headers, &signed)?;
     let target = target_of(&signed.pool, &slug).await?;
-    allowed(&signed, user, target.book_id).await?;
+    allowed(&signed, (user, KINDLE, target.book_id)).await?;
     let items = kindle_requests::own(&signed.pool, user, target.book_id).await?;
     Ok(private_json(StatusCode::OK, &Requests { items }))
 }
@@ -220,8 +236,7 @@ async fn list_route(
 mod tests {
     use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
-    use super::{address_index, denied, idempotency_key};
-    use crate::reply::Failure;
+    use super::{address_index, hides_book, idempotency_key};
 
     #[test]
     fn address_index_is_zero_to_four_and_nothing_else_is_accepted() {
@@ -261,9 +276,7 @@ mod tests {
 
     #[test]
     fn book_reasons_hide_the_book_and_other_reasons_forbid() {
-        assert!(matches!(denied("book_deleted"), Failure::NotFound));
-        assert!(matches!(denied("book_not_published"), Failure::NotFound));
-        assert!(matches!(denied("no_scope"), Failure::Forbidden));
-        assert!(matches!(denied("account_inactive"), Failure::Forbidden));
+        assert!(hides_book("book_deleted") && hides_book("book_not_published"));
+        assert!(!hides_book("no_scope") && !hides_book("account_inactive"));
     }
 }

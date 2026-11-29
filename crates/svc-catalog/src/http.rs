@@ -53,6 +53,7 @@ pub fn routes(pool: PgPool, blobs: BlobStore) -> Result<Router, BuildError> {
     let public = routes_with(pool.clone(), blobs.clone());
     let signed = SignedIn {
         pool: pool.clone(),
+        blobs: blobs.clone(),
         verifier: verifier.clone(),
         clock: Box::new(SystemClock),
         identity: IdentityLink::from_config(&EnvSource)?,
@@ -68,7 +69,8 @@ pub fn routes(pool: PgPool, blobs: BlobStore) -> Result<Router, BuildError> {
         .merge(internal_routes_with(internal)))
 }
 
-/// The signed-in routes under `/api/catalog` (Kindle send and requests), which only the gateway
+/// The signed-in routes under `/api/catalog` (Kindle send and requests, Files tab and EPUB
+/// download), which only the gateway
 /// may call.
 pub fn signed_in_routes_with(signed: SignedIn) -> Router {
     crate::signed_in::routes(signed)

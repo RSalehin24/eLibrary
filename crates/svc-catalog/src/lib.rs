@@ -1,12 +1,15 @@
 //! Catalog service: what books exist, who made them and how to find them.
 //! This stage: schema, the public read routes, the publish intake (staged upload, D-121), the
 //! internal reads (book facts, resync listing, EPUB stream, event pull), duplicate matching, the
-//! Kindle send and status report and the orphan sweep and verify jobs.
+//! Kindle send and status report, the Files tab and EPUB download and the orphan sweep and verify
+//! jobs.
 
 mod blobs;
 pub mod cover;
+mod downloads;
 pub mod epub;
 mod facts;
+mod files;
 pub mod http;
 mod identity_link;
 mod intake;
