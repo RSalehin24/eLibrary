@@ -4,6 +4,7 @@
 //! Kindle send and status report, the Files tab and EPUB download and the orphan sweep and verify
 //! jobs.
 
+mod agents;
 mod blobs;
 mod browse;
 pub mod cover;
@@ -25,6 +26,7 @@ mod manage;
 mod matching;
 mod metadata;
 mod outbox;
+mod percent;
 pub mod preview;
 mod publish;
 mod range;

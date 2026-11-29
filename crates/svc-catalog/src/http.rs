@@ -128,7 +128,7 @@ fn apply(query: &mut ListQuery, name: &str, value: &str) -> Result<(), Failure> 
     match name {
         "after" => query.after = Some(value.to_owned()),
         "limit" => query.limit = parse_limit(value)?,
-        "q" => query.q = Some(decode(value).ok_or(Failure::Invalid("q"))?),
+        "q" => query.q = Some(crate::percent::decode(value).ok_or(Failure::Invalid("q"))?),
         "sort" => query.sort = Some(value.to_owned()),
         facet if Filters::is_facet(facet) => {
             query.filters.add(facet, value).map_err(Failure::Invalid)?;
@@ -137,26 +137,6 @@ fn apply(query: &mut ListQuery, name: &str, value: &str) -> Result<(), Failure> 
         _ => {}
     }
     Ok(())
-}
-
-fn hex_byte(high: u8, low: u8) -> Option<u8> {
-    let text = std::str::from_utf8(&[high, low]).ok()?.to_owned();
-    u8::from_str_radix(&text, 16).ok()
-}
-
-/// The text of a query value: `+` is a space and `%XX` a byte.
-fn decode(value: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut rest = value.bytes();
-    while let Some(b) = rest.next() {
-        let byte = match b {
-            b'+' => b' ',
-            b'%' => hex_byte(rest.next()?, rest.next()?)?,
-            other => other,
-        };
-        bytes.push(byte);
-    }
-    String::from_utf8(bytes).ok()
 }
 
 fn plan_of(query: &ListQuery) -> Result<Plan, Failure> {

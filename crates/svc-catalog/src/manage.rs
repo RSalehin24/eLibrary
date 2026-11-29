@@ -38,6 +38,15 @@ pub(crate) fn routes() -> axum::Router<Arc<SignedIn>> {
             "/api/catalog/manage/books/{id}/archive",
             post(archive_route),
         )
+        .route("/api/catalog/manage/agents", get(crate::agents::list_route))
+        .route(
+            "/api/catalog/manage/agents/{id}",
+            get(crate::agents::detail_route),
+        )
+        .route(
+            "/api/catalog/manage/agents/{id}/aliases",
+            post(crate::agents::alias_route),
+        )
         .route(
             "/api/catalog/manage/books/{id}/metadata",
             axum::routing::patch(crate::metadata::patch_route),

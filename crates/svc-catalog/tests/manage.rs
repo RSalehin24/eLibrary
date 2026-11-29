@@ -315,3 +315,113 @@ async fn an_edit_survives_a_new_version_and_is_flagged_stale() -> Result<(), Fai
     assert!(stale, "the source changed under the edit");
     world.clean()
 }
+
+async fn agent_id(pool: &PgPool) -> Result<String, Failure> {
+    let id: uuid::Uuid = sqlx::query_scalar("select id from agents limit 1")
+        .fetch_one(pool)
+        .await?;
+    Ok(id.to_string())
+}
+
+async fn post_json(app: &Router, path: &str, body: &Value) -> Result<(StatusCode, Value), Failure> {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(AUTHORIZATION, format!("Service {}", token_for("gateway")?))
+        .header("x-user-id", USER)
+        .body(Body::from(body.to_string()))?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    ))
+}
+
+async fn books_found(app: &Router, query: &str) -> Result<usize, Failure> {
+    let answer = call(app, ("GET", &format!("/api/catalog/books?q={query}"))).await?;
+    Ok(answer
+        .1
+        .pointer("/items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len))
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn agents_are_listed_with_their_credits() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let id = agent_id(&world.pool).await?;
+    let list = call(&world.app, ("GET", "/api/catalog/manage/agents")).await?;
+    assert_eq!(at(&list.1, "/items/0/id"), Some(id.as_str()));
+    let detail = call(
+        &world.app,
+        ("GET", &format!("/api/catalog/manage/agents/{id}")),
+    )
+    .await?;
+    assert_eq!(at(&detail.1, "/credits/0/slug"), Some("pather-panchali"));
+    assert_eq!(at(&detail.1, "/credits/0/role"), Some("writer"));
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_latin_alias_makes_the_book_searchable_and_a_repeat_is_a_no_op() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let id = agent_id(&world.pool).await?;
+    assert_eq!(books_found(&world.app, "bibhutibhushan").await?, 0);
+    let path = format!("/api/catalog/manage/agents/{id}/aliases");
+    let body = json!({"alias": "Bibhutibhushan Bandyopadhyay"});
+    let added = post_json(&world.app, &path, &body).await?;
+    assert_eq!(
+        (added.0, at(&added.1, "/aliases/0/script")),
+        (StatusCode::OK, Some("latin"))
+    );
+    post_json(&world.app, &path, &body).await?;
+    assert_eq!(books_found(&world.app, "bibhutibhushan").await?, 1);
+    let found = call(
+        &world.app,
+        ("GET", "/api/catalog/manage/agents?q=bandyopadhyay"),
+    )
+    .await?;
+    assert_eq!(at(&found.1, "/items/0/id"), Some(id.as_str()));
+    assert_eq!(
+        count(&world.pool, "select count(*) from agent_aliases").await?,
+        1
+    );
+    world.clean()
+}
+
+async fn all_unprocessable(app: &Router, path: &str, bodies: &[Value]) -> Result<bool, Failure> {
+    let mut all = true;
+    for body in bodies {
+        all &= post_json(app, path, body).await?.0 == StatusCode::UNPROCESSABLE_ENTITY;
+    }
+    Ok(all)
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn bad_agent_requests_are_refused() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let id = agent_id(&world.pool).await?;
+    let path = format!("/api/catalog/manage/agents/{id}/aliases");
+    let bad = [
+        json!({}),
+        json!({"alias": ""}),
+        json!({"alias": "?!"}),
+        json!({"alias": "a", "x": 1}),
+    ];
+    assert!(all_unprocessable(&world.app, &path, &bad).await?);
+    let unknown = format!("/api/catalog/manage/agents/{OTHER_BOOK}/aliases");
+    assert_eq!(
+        post_json(&world.app, &unknown, &json!({"alias": "x"}))
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let limit = call(&world.app, ("GET", "/api/catalog/manage/agents?limit=0")).await?;
+    assert_eq!(limit.0, StatusCode::UNPROCESSABLE_ENTITY);
+    world.clean()
+}
