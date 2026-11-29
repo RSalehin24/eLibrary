@@ -35,8 +35,10 @@ fn book_sql(id: &str, slug: &str) -> String {
 fn version_sql(state: &str, reason: &str) -> String {
     format!(
         "insert into book_versions (id, book_id, version_no, state, archived_reason, title, language, build_hash,
-             source_hash, builder_version, created_by, created_at, state_changed_at)
-         values ('{VERSION}', '{BOOK}', 1, '{state}', {reason}, 'Title', 'bn', '{HASH}', '{HASH}', '1', 'test', now(), now())"
+             source_hash, builder_version, created_by, created_at, state_changed_at,
+             title_exact_key, title_loose_key, key_version)
+         values ('{VERSION}', '{BOOK}', 1, '{state}', {reason}, 'Title', 'bn', '{HASH}', '{HASH}', '1', 'test', now(), now(),
+             'title', 'title', 1)"
     )
 }
 

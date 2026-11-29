@@ -1,6 +1,7 @@
 //! The internal routes (`/internal/...`): only a service with a valid service token may call them,
 //! and each route names the callers it serves. Here: the staged upload and the publish call of
-//! ingestion (D-121, REQ-CAT-022); the reads of other services are in `internal_reads`.
+//! ingestion (D-121, REQ-CAT-022); the reads of other services are in `internal_reads`, matching
+//! and the Kindle status in `internal_writes`.
 
 use std::sync::Arc;
 
@@ -23,10 +24,10 @@ use crate::blobs::{BlobId, BlobStore};
 use crate::cover;
 use crate::epub::{self, MAX_EPUB_BYTES};
 use crate::intake::{Intake, IntakeError, PublishBody};
-use crate::internal_reads;
 use crate::preview;
 use crate::publish::{self, Asset, Call, Outcome, PublishError};
 use crate::reply::{CatalogCode, Failure, internal_json};
+use crate::{internal_reads, internal_writes};
 
 type BuildError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -67,7 +68,8 @@ pub(crate) fn routes(internal: Internal) -> Router {
         .route("/internal/books/{id}/staged/{sha256}", put(stage_route))
         .route("/internal/books/{id}/versions", post(publish_route))
         .with_state(Arc::clone(&internal))
-        .merge(internal_reads::routes(internal))
+        .merge(internal_reads::routes(Arc::clone(&internal)))
+        .merge(internal_writes::routes(internal))
 }
 
 /// Refuses a request without a valid token or from a caller the route does not serve.
@@ -96,7 +98,7 @@ pub(crate) fn uuid_param(text: &str, field: &'static str) -> Result<Uuid, Failur
     Uuid::parse_str(text).map_err(|_| Failure::Invalid(field))
 }
 
-async fn read_body(body: Body, limit: usize) -> Result<Bytes, Failure> {
+pub(crate) async fn read_body(body: Body, limit: usize) -> Result<Bytes, Failure> {
     // why: a read error other than the limit is a broken connection; either way nothing is stored.
     axum::body::to_bytes(body, limit)
         .await

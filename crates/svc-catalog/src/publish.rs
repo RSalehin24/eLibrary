@@ -16,6 +16,9 @@ use crate::jobs::SWEEP_LOCK;
 use crate::outbox;
 
 const ACTOR: &str = "service:ingestion";
+/// The normalizer version the stored title keys were made with (`domain_text::NORMALIZER_VERSION`,
+/// checked by a test).
+pub(crate) const KEY_VERSION: i32 = 1;
 
 type Tx<'t> = Transaction<'t, Postgres>;
 
@@ -278,32 +281,37 @@ async fn archive_published(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<Option<Uu
     .await
 }
 
+const INSERT_VERSION: &str = "insert into book_versions (id, book_id, version_no, state, title,
+        subtitle, language, edition_label, summary, preview_chars, build_hash, source_hash,
+        builder_version, ingestion_request_id, created_by, created_at, state_changed_at,
+        title_exact_key, title_loose_key, key_version)
+    values ($1, $2, $3, 'published', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15,
+        $16, $17, $18)";
+
 async fn insert_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
     let Call { intake, .. } = draft.call;
-    sqlx::query(
-        "insert into book_versions (id, book_id, version_no, state, title, subtitle, language,
-             edition_label, summary, preview_chars, build_hash, source_hash, builder_version,
-             ingestion_request_id, created_by, created_at, state_changed_at)
-         values ($1, $2, $3, 'published', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)",
-    )
-    .bind(draft.version_id)
-    .bind(draft.call.book_id)
-    .bind(draft.version_no)
-    .bind(intake.title.as_str())
-    .bind(intake.subtitle.as_ref().map(DisplayText::as_str))
-    .bind(intake.language.as_str())
-    .bind(intake.edition_label.as_ref().map(DisplayText::as_str))
-    .bind(intake.summary.as_ref().map(DisplayText::as_str))
-    .bind(intake.preview_chars)
-    .bind(intake.build_hash.as_str())
-    .bind(intake.source_hash.as_str())
-    .bind(&intake.builder_version)
-    .bind(intake.ingestion_request_id.as_deref())
-    .bind(ACTOR)
-    .bind(draft.call.now.to_offset_date_time())
-    .execute(&mut **tx)
-    .await
-    .map(drop)
+    sqlx::query(INSERT_VERSION)
+        .bind(draft.version_id)
+        .bind(draft.call.book_id)
+        .bind(draft.version_no)
+        .bind(intake.title.as_str())
+        .bind(intake.subtitle.as_ref().map(DisplayText::as_str))
+        .bind(intake.language.as_str())
+        .bind(intake.edition_label.as_ref().map(DisplayText::as_str))
+        .bind(intake.summary.as_ref().map(DisplayText::as_str))
+        .bind(intake.preview_chars)
+        .bind(intake.build_hash.as_str())
+        .bind(intake.source_hash.as_str())
+        .bind(&intake.builder_version)
+        .bind(intake.ingestion_request_id.as_deref())
+        .bind(ACTOR)
+        .bind(draft.call.now.to_offset_date_time())
+        .bind(intake.title_key.as_str())
+        .bind(intake.title_loose_key.as_str())
+        .bind(KEY_VERSION)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
 }
 
 async fn insert_assets(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
@@ -478,4 +486,15 @@ async fn insert_audit(
     .execute(&mut **tx)
     .await
     .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stored_key_version_is_the_normalizer_version() {
+        assert_eq!(
+            u32::try_from(super::KEY_VERSION).ok(),
+            Some(domain_text::NORMALIZER_VERSION)
+        );
+    }
 }

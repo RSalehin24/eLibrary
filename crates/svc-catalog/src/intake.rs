@@ -2,7 +2,7 @@
 //! parsed once into checked values. The artifacts are named by the hashes ingestion staged before
 //! the call (D-121); their bytes are checked by `cover`, `epub` and `preview`, not here.
 
-use domain_text::{DisplayText, ExactKey};
+use domain_text::{DisplayText, ExactKey, FuzzyKey};
 use serde::Deserialize;
 
 use crate::blobs::BlobId;
@@ -137,6 +137,9 @@ pub(crate) struct Intake {
     pub(crate) ingestion_request_id: Option<String>,
     pub(crate) slug: SlugParam,
     pub(crate) title: DisplayText,
+    /// The title's keys for duplicate matching (never empty).
+    pub(crate) title_key: ExactKey,
+    pub(crate) title_loose_key: FuzzyKey,
     pub(crate) subtitle: Option<DisplayText>,
     pub(crate) language: Language,
     pub(crate) edition_label: Option<DisplayText>,
@@ -159,6 +162,7 @@ pub(crate) enum IntakeError {
 impl Intake {
     /// The checked request, or the first field that fails.
     pub(crate) fn parse(body: PublishBody) -> Result<Self, IntakeError> {
+        let (title, title_key) = title(&body.title)?;
         Ok(Self {
             credits: parse_credits(&body.credits)?,
             build_hash: hash(&body.build_hash, "build_hash")?,
@@ -170,7 +174,9 @@ impl Intake {
             )?,
             ingestion_request_id: request_id(body.ingestion_request_id)?,
             slug: SlugParam::parse(&body.slug).ok_or(IntakeError::Invalid("slug"))?,
-            title: text(&body.title, MAX_TITLE).ok_or(IntakeError::Invalid("title"))?,
+            title_loose_key: FuzzyKey::new(title.as_str()),
+            title,
+            title_key,
             subtitle: optional(body.subtitle, MAX_SHORT_TEXT, "subtitle")?,
             language: language(&body.language)?,
             edition_label: optional(body.edition_label, MAX_SHORT_TEXT, "edition_label")?,
@@ -185,6 +191,17 @@ impl Intake {
             preview: hash(&body.preview_sha256, "preview_sha256")?,
         })
     }
+}
+
+/// The title and its exact key; a title with no letters or digits has an empty key and cannot
+/// be matched, so it is refused.
+fn title(raw: &str) -> Result<(DisplayText, ExactKey), IntakeError> {
+    let title = text(raw, MAX_TITLE).ok_or(IntakeError::Invalid("title"))?;
+    let key = ExactKey::new(title.as_str());
+    if key.as_str().is_empty() {
+        return Err(IntakeError::Invalid("title"));
+    }
+    Ok((title, key))
 }
 
 fn hash(text: &str, field: &'static str) -> Result<BlobId, IntakeError> {
@@ -313,6 +330,7 @@ mod tests {
             (with("slug", json!("a b")), "slug"),
             (with("title", json!("   ")), "title"),
             (with("title", json!("x".repeat(501))), "title"),
+            (with("title", json!("। - !")), "title"),
             (with("language", json!("fr")), "language"),
             (
                 with("builder_version", json!("has space")),

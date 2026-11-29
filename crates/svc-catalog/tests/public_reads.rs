@@ -64,8 +64,10 @@ fn publish_steps(seed: &Seed<'_>) -> [String; 7] {
         format!("insert into agents (id, kind, display_name, exact_key) values ('{agent}', 'person', 'Writer {n}', 'w{n}')"),
         format!(
             "insert into book_versions (id, book_id, version_no, state, title, language, summary, build_hash,
-                 source_hash, builder_version, created_by, created_at, state_changed_at)
-             values ('{version}', '{book}', 1, 'published', 'Title {n}', 'bn', 'About {n}', '{HASH}', '{HASH}', '1', 't', now(), {at})"
+                 source_hash, builder_version, created_by, created_at, state_changed_at,
+                 title_exact_key, title_loose_key, key_version)
+             values ('{version}', '{book}', 1, 'published', 'Title {n}', 'bn', 'About {n}', '{HASH}', '{HASH}', '1', 't', now(), {at},
+                 'title {n}', 'title {n}', 1)"
         ),
         format!("insert into credits (version_id, agent_id, role, ordinal) values ('{version}', '{agent}', 'writer', 0)"),
         format!(

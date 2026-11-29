@@ -9,7 +9,7 @@ use serde::Serialize;
 
 const PUBLIC_CACHE: &str = "public, max-age=60";
 
-/// Every way the public reads fail; the single place that maps them to HTTP.
+/// Every way the routes fail; the single place that maps them to HTTP.
 pub(crate) enum Failure {
     /// The named request parameter is not valid or not supported yet.
     Invalid(&'static str),
@@ -22,6 +22,10 @@ pub(crate) enum Failure {
     BodyTooLarge,
     /// The book is deleted, so nothing can be published to it.
     InvalidTransition,
+    /// No Kindle request has this id.
+    NoKindleRequest,
+    /// The Kindle request already ended `sent` or `failed` and the report names the other one.
+    FinalStatus,
     /// A catalog refusal from the error catalog's "Catalog" table.
     Catalog(CatalogCode),
     Internal,
@@ -102,6 +106,14 @@ impl IntoResponse for Failure {
             ),
             Self::BodyTooLarge => plain(CommonErrorCode::BodyTooLarge, "The body is too large."),
             Self::InvalidTransition => plain(CommonErrorCode::InvalidTransition, "Book deleted."),
+            Self::NoKindleRequest => plain(
+                CommonErrorCode::NotFound,
+                "There is no such Kindle request.",
+            ),
+            Self::FinalStatus => plain(
+                CommonErrorCode::InvalidTransition,
+                "The Kindle request already has a final status.",
+            ),
             Self::Internal => plain(CommonErrorCode::InternalError, "Something went wrong."),
         }
     }
