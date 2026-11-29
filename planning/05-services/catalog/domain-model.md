@@ -52,6 +52,7 @@ Visibility: a book is publicly visible iff `books.current_version_id IS NOT NULL
 | Table | Columns | Constraints |
 |---|---|---|
 | `assets` | `id`, `version_id`, `kind` (`epub` \| `cover` \| `preview`), `sha256`, `size_bytes`, `media_type`, `storage_path`, `created_at` | `UNIQUE(version_id, kind)`; write-once (trigger rejects UPDATE and DELETE except by the purge job); `epub` is `application/epub+zip` verified by magic bytes and ZIP structure; `cover` is a verified raster image within the size cap; `preview` is a `PreviewArtifact` re-sanitized on intake. INV-CAT-020, 021, 028 |
+| `asset_checks` | `asset_id` (FK `assets`, cascade on purge), `checked_at`, `outcome` (`intact` \| `missing` \| `altered` \| `unreadable`) | one row per asset, overwritten by the verify job's next check (assets themselves are write-once); view `blocked_versions` lists versions with any non-`intact` asset, which restore refuses (migration 0004). INV-CAT-020, 021 |
 
 Layout, atomic write and sweep: [files](files.md).
 

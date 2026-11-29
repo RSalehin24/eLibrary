@@ -1,5 +1,6 @@
 //! The publish intake end to end against a real Postgres (REQ-CAT-022, INV-CAT-021, 022, D-121):
-//! staged upload, publish born `published`, replay, supersede and refusals that commit nothing.
+//! staged upload, publish born `published`, replay, supersede and refusals that commit nothing;
+//! then the jobs that keep its files: the orphan sweep and the verify job (files.md, TST-CAT-020).
 //! Ignored in a plain `cargo test`; run by `cargo xtask check` (gate Q4).
 
 use std::time::Duration;
@@ -12,10 +13,11 @@ use platform_service_token::{
     IssueRequest, KeyId, KeyOwner, KeyRing, ServiceName, SigningKey, TokenIssuer, Verifier,
 };
 use platform_testkit::TestDatabase;
-use platform_time::{Clock, SystemClock};
+use platform_time::{Clock, Instant, SystemClock};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use svc_catalog::http::{self, Internal};
+use svc_catalog::jobs::{self, SWEEP_LOCK, Stores, SweepReport};
 use svc_catalog::{BlobId, BlobStore, MIGRATIONS};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -42,19 +44,33 @@ fn verifier() -> Result<Verifier, Failure> {
     Ok(Verifier::new(ServiceName::parse("catalog")?, ring))
 }
 
+/// The router, the stores behind it and the blob store's directory.
+struct Parts {
+    app: Router,
+    stores: Stores,
+    dir: std::path::PathBuf,
+}
+
 async fn app() -> Result<(Router, PgPool), Failure> {
+    let parts = parts().await?;
+    Ok((parts.app, parts.stores.pool))
+}
+
+async fn parts() -> Result<Parts, Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
     let dir = std::env::temp_dir().join(format!("catalog-publish-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&dir)?;
-    let blobs = BlobStore::open(dir)?;
+    let blobs = BlobStore::open(&dir)?;
     let internal = Internal {
         pool: pool.clone(),
         blobs: blobs.clone(),
         verifier: verifier()?,
         clock: Box::new(SystemClock),
     };
-    let router = http::routes_with(pool.clone(), blobs).merge(http::internal_routes_with(internal));
-    Ok((router, pool))
+    let app =
+        http::routes_with(pool.clone(), blobs.clone()).merge(http::internal_routes_with(internal));
+    let stores = Stores { pool, blobs };
+    Ok(Parts { app, stores, dir })
 }
 
 fn token_for(caller: &str) -> Result<String, Failure> {
@@ -365,5 +381,141 @@ async fn staging_checks_the_token_the_caller_and_the_hash() -> Result<(), Failur
     assert_eq!((status, at(&error, "/error/code")), refusal);
     assert_eq!(stage(&app, BOOK, b"bytes").await?, StatusCode::NO_CONTENT);
     assert_eq!(stage(&app, BOOK, b"bytes").await?, StatusCode::NO_CONTENT);
+    Ok(())
+}
+
+/// Where the blob store keeps `bytes` under `dir`.
+fn blob_path(dir: &std::path::Path, bytes: &[u8]) -> std::path::PathBuf {
+    let hex = sha(bytes);
+    let (top, sub) = (hex.get(..2).unwrap_or(""), hex.get(2..4).unwrap_or(""));
+    dir.join(top).join(sub).join(&hex)
+}
+
+fn hours_later(hours: u64) -> Result<Instant, Failure> {
+    let later = SystemClock.now().checked_add(Duration::from_hours(hours));
+    Ok(later.ok_or("time out of range")?)
+}
+
+/// The parts after build `build-1` was staged and published.
+async fn published_parts() -> Result<Parts, Failure> {
+    let parts = parts().await?;
+    let body = staged_build(&parts.app, BOOK, "build-1").await?;
+    let (status, _) = publish(&parts.app, BOOK, &body).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    Ok(parts)
+}
+
+/// The asset hashes the database names.
+async fn asset_hashes(pool: &PgPool) -> Result<Vec<BlobId>, Failure> {
+    let hashes: Vec<String> = sqlx::query_scalar("select sha256 from assets")
+        .fetch_all(pool)
+        .await?;
+    Ok(hashes
+        .iter()
+        .filter_map(|hash| BlobId::parse(hash))
+        .collect())
+}
+
+#[tokio::test]
+#[ignore = "needs the test postgres: run `cargo xtask check`"]
+async fn the_sweep_removes_only_old_files_no_row_names() -> Result<(), Failure> {
+    let parts = published_parts().await?;
+    assert_eq!(
+        stage(&parts.app, BOOK, b"never published").await?,
+        StatusCode::NO_CONTENT
+    );
+    std::fs::write(parts.dir.join("tmp").join("interrupted"), b"half")?;
+    let stray = parts.dir.join("00").join("00").join("not-a-blob");
+    std::fs::create_dir_all(stray.parent().ok_or("no parent")?)?;
+    std::fs::write(&stray, b"left alone")?;
+    let young = jobs::sweep(&parts.stores, SystemClock.now()).await?;
+    assert_eq!(young, SweepReport::default());
+    let old = jobs::sweep(&parts.stores, hours_later(25)?).await?;
+    // why: the raw preview (stored sanitized under its own hash) and the unpublished file.
+    let expected = SweepReport {
+        removed_blobs: 2,
+        removed_temp: 1,
+    };
+    assert_eq!(old, expected);
+    let named = asset_hashes(&parts.stores.pool).await?;
+    assert_eq!(named.len(), 3);
+    assert!(parts.stores.blobs.contains_all(named).await?);
+    assert!(!blob_path(&parts.dir, PREVIEW).exists() && stray.exists());
+    Ok(())
+}
+
+/// Alters the stored cover and removes the stored EPUB of build `build-1`.
+fn damage(dir: &std::path::Path) -> Result<(), Failure> {
+    std::fs::write(blob_path(dir, &cover()), b"altered")?;
+    Ok(std::fs::remove_file(blob_path(dir, &epub("build-1")?))?)
+}
+
+#[tokio::test]
+#[ignore = "needs the test postgres: run `cargo xtask check`"]
+async fn the_verify_job_records_missing_and_altered_files() -> Result<(), Failure> {
+    let parts = published_parts().await?;
+    let clean = jobs::verify(&parts.stores, SystemClock.now()).await?;
+    assert_eq!((clean.checked, clean.failed), (3, 0));
+    let blocked = "select count(*) from blocked_versions";
+    assert_eq!(count(&parts.stores.pool, blocked).await?, 0);
+    damage(&parts.dir)?;
+    let found = jobs::verify(&parts.stores, hours_later(1)?).await?;
+    assert_eq!((found.checked, found.failed), (3, 2));
+    let outcomes = "select string_agg(outcome, ',' order by outcome) from asset_checks";
+    let outcomes: String = sqlx::query_scalar(outcomes)
+        .fetch_one(&parts.stores.pool)
+        .await?;
+    assert_eq!(outcomes, "altered,intact,missing");
+    assert_eq!(count(&parts.stores.pool, blocked).await?, 1);
+    // why: the job reports and changes nothing else (REQ-CAT-032).
+    let published = "select count(*) from book_versions where state = 'published'";
+    assert_eq!(count(&parts.stores.pool, published).await?, 1);
+    Ok(())
+}
+
+/// Waits until some session waits for an advisory lock, or gives up after five seconds.
+async fn until_lock_waiter(pool: &PgPool) -> Result<(), Failure> {
+    tokio::time::timeout(Duration::from_secs(5), poll_lock_waiter(pool)).await?
+}
+
+async fn poll_lock_waiter(pool: &PgPool) -> Result<(), Failure> {
+    let sql = "select count(*) from pg_locks where locktype = 'advisory' and not granted";
+    while count(pool, sql).await? == 0 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
+/// `publish` with owned inputs, to run as its own task.
+async fn publish_task(app: Router, body: Value) -> Result<(StatusCode, Value), String> {
+    publish(&app, BOOK, &body)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tokio::test]
+#[ignore = "needs the test postgres: run `cargo xtask check`"]
+async fn a_publish_waits_for_the_sweep_and_refuses_a_removed_file() -> Result<(), Failure> {
+    let parts = parts().await?;
+    let body = staged_build(&parts.app, BOOK, "build-1").await?;
+    let mut sweep = parts.stores.pool.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock($1)")
+        .bind(SWEEP_LOCK)
+        .execute(&mut *sweep)
+        .await?;
+    let app = parts.app.clone();
+    let publishing = tokio::spawn(publish_task(app, body));
+    until_lock_waiter(&parts.stores.pool).await?;
+    std::fs::remove_file(blob_path(&parts.dir, &epub("build-1")?))?;
+    sweep.commit().await?;
+    let (status, error) = publishing.await??;
+    assert_eq!(
+        (status, at(&error, "/error/code")),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_artifact"))
+    );
+    assert_eq!(
+        count(&parts.stores.pool, "select count(*) from book_versions").await?,
+        0
+    );
     Ok(())
 }

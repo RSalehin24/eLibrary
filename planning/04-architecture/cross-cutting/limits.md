@@ -50,6 +50,8 @@ through this table.
 | Catalog | EPUB entries / declared expanded size at intake | 10,000 / 512 MiB (provisional, assistant proposal) | 422 `invalid_artifact` |
 | Catalog | preview file at intake (`domain-html` `MAX_PREVIEW_BYTES`) | 512 KiB (provisional, assistant proposal) | 422 `invalid_artifact` |
 | Catalog | cover file / side at intake | 5 MiB / 1 to 4,000 px (provisional, assistant proposal) | 422 `invalid_artifact` |
+| Catalog | orphan blob delay / sweep period / sweep batch (`ORPHAN_DELAY`) | 24 h (files.md) / 1 h / 500 (period and batch provisional, assistant proposal) | n/a (older unnamed blobs removed) |
+| Catalog | verify batch / period (`VERIFY_BATCH`) | 32 assets / 5 min (provisional, assistant proposal) | n/a (rest checked in later rounds) |
 | Gateway | open SSE streams (total / per user) | 20 / 3 (provisional, D-88) | 429 |
 | Gateway | per-upstream concurrency | 64 (provisional, D-88) | 503 |
 | Kindle | requests per user | 10 / hour (provisional, D-88) | 429 `rate_limited` |

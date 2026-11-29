@@ -96,7 +96,7 @@ async fn read_body(body: Body, limit: usize) -> Result<Bytes, Failure> {
 }
 
 /// `PUT /internal/books/{id}/staged/{sha256}`: stores the raw bytes when they hash to the path's
-/// SHA-256. Write-once and idempotent; a staged file no version names is removed by the sweep.
+/// SHA-256. Write-once and idempotent; a staged file no version names is removed by the orphan sweep after 24 h.
 async fn stage_route(
     State(internal): State<Arc<Internal>>,
     Path((id, sha256)): Path<(String, String)>,
@@ -133,6 +133,7 @@ async fn publish_route(
         book_id,
         intake: &intake,
         assets: &assets,
+        blobs: &internal.blobs,
         now: internal.clock.now(),
     };
     match publish::publish(&internal.pool, &call).await {
@@ -140,7 +141,9 @@ async fn publish_route(
         Ok(Outcome::Replayed(found)) => Ok(internal_json(StatusCode::OK, &found)),
         Err(PublishError::SlugTaken) => Err(Failure::Catalog(CatalogCode::SlugTaken)),
         Err(PublishError::BookDeleted) => Err(Failure::InvalidTransition),
+        Err(PublishError::ArtifactGone) => Err(refused()),
         Err(PublishError::Database(error)) => Err(error.into()),
+        Err(PublishError::Disk(error)) => Err(error.into()),
     }
 }
 

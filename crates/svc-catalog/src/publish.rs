@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use crate::blobs::BlobId;
+use crate::blobs::{BlobId, BlobStore};
 use crate::intake::{Credit, Intake};
+use crate::jobs::SWEEP_LOCK;
 
 const ACTOR: &str = "service:ingestion";
 
@@ -36,12 +37,21 @@ pub(crate) enum Outcome {
 pub(crate) enum PublishError {
     SlugTaken,
     BookDeleted,
+    /// A verified file was removed before the transaction began; ingestion stages it again.
+    ArtifactGone,
     Database(sqlx::Error),
+    Disk(std::io::Error),
 }
 
 impl From<sqlx::Error> for PublishError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
+    }
+}
+
+impl From<std::io::Error> for PublishError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Disk(error)
     }
 }
 
@@ -59,6 +69,7 @@ pub(crate) struct Call<'a> {
     pub(crate) book_id: Uuid,
     pub(crate) intake: &'a Intake,
     pub(crate) assets: &'a [Asset],
+    pub(crate) blobs: &'a BlobStore,
     pub(crate) now: Instant,
 }
 
@@ -104,6 +115,7 @@ fn published(book_id: Uuid, row: &sqlx::postgres::PgRow) -> Result<Published, sq
 /// Publishes the build; the call's assets are already verified and stored in the blob store.
 pub(crate) async fn publish(pool: &PgPool, call: &Call<'_>) -> Result<Outcome, PublishError> {
     let mut tx = pool.begin().await?;
+    hold_off_sweep(&mut tx, call).await?;
     ensure_book(&mut tx, call).await?;
     let slug = lock_book(&mut tx, call.book_id).await?;
     // why: a concurrent call for the same build may have committed between the pre-check and the lock.
@@ -125,6 +137,25 @@ pub(crate) async fn publish(pool: &PgPool, call: &Call<'_>) -> Result<Outcome, P
         version_no: draft.version_no,
         state: "published".to_owned(),
     }))
+}
+
+/// Takes the sweep lock shared until commit, then confirms every file is still stored: the sweep
+/// removes an unnamed blob only under the exclusive lock, so none can go between this check and
+/// the commit that names it.
+async fn hold_off_sweep(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<(), PublishError> {
+    sqlx::query("select pg_advisory_xact_lock_shared($1)")
+        .bind(SWEEP_LOCK)
+        .execute(&mut **tx)
+        .await?;
+    let ids = call
+        .assets
+        .iter()
+        .map(|asset| asset.sha256.clone())
+        .collect();
+    if !call.blobs.contains_all(ids).await? {
+        return Err(PublishError::ArtifactGone);
+    }
+    Ok(())
 }
 
 /// The version row and everything that hangs off it, then the pointer switch.

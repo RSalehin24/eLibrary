@@ -41,13 +41,12 @@ struct AppState {
 
 type BuildError = Box<dyn std::error::Error + Send + Sync>;
 
-/// The routes under `/api/catalog` and `/internal` with the blob store named by
-/// `ELIBRARY_BLOB_ROOT` and the peer token keys of `ELIBRARY_SERVICE_CALLERS` (D-101).
+/// The routes under `/api/catalog` and `/internal` over `blobs`, with the peer token keys of
+/// `ELIBRARY_SERVICE_CALLERS` (D-101).
 ///
 /// # Errors
-/// The blob root is missing or not a directory, or a peer key is malformed or unreadable.
-pub fn routes(pool: PgPool) -> Result<Router, BuildError> {
-    let blobs = BlobStore::from_config(&EnvSource)?;
+/// A peer key is malformed or unreadable.
+pub fn routes(pool: PgPool, blobs: BlobStore) -> Result<Router, BuildError> {
     let verifier = peer_verifier(&EnvSource)?;
     let public = routes_with(pool.clone(), blobs.clone());
     let internal = Internal {

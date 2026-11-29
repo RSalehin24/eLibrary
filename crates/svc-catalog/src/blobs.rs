@@ -3,13 +3,18 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use platform_config::{ConfigError, ConfigSource};
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const ROOT_KEY: &str = "ELIBRARY_BLOB_ROOT";
 const TEMP_DIR: &str = "tmp";
+/// Re-hashing reads this much at a time, so a 50 MiB EPUB never sits in memory whole.
+const HASH_CHUNK_BYTES: usize = 64 * 1024;
+/// A fan-out directory name: two lowercase hex digits (`ab/cd/<sha256>`).
+const FANOUT_NAME_LEN: usize = 2;
 
 /// A SHA-256 as 64 lowercase hex digits; the only way to name a blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +23,7 @@ pub struct BlobId(String);
 impl BlobId {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let well_formed =
-            text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let well_formed = text.len() == 64 && text.bytes().all(is_lower_hex);
         well_formed.then(|| Self(text.to_owned()))
     }
 
@@ -38,6 +42,21 @@ impl BlobId {
         let hex = self.as_str();
         format!("{}/{}/{hex}", &hex[..2], &hex[2..4])
     }
+}
+
+/// What a re-hash of a stored blob found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integrity {
+    Intact,
+    Missing,
+    Altered,
+}
+
+/// One directory entry the store walks.
+struct Entry {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +116,195 @@ impl BlobStore {
     pub async fn read(&self, id: &BlobId) -> io::Result<Option<Vec<u8>>> {
         let read = tokio::fs::read(self.path_of(id)).await;
         checked(id, read)
+    }
+}
+
+// why: walking, hashing and removing touch many files; they run on the blocking pool as plain
+// `std::fs` code instead of holding an async worker.
+impl BlobStore {
+    /// Whether every one of `ids` is stored.
+    ///
+    /// # Errors
+    /// The store could not be read.
+    pub async fn contains_all(&self, ids: Vec<BlobId>) -> io::Result<bool> {
+        let root = self.root.clone();
+        blocking(move || all_present(&root, &ids)).await
+    }
+
+    /// Re-hashes the stored bytes in chunks (the verify job).
+    ///
+    /// # Errors
+    /// The blob exists but could not be read.
+    pub async fn check(&self, id: &BlobId) -> io::Result<Integrity> {
+        let (root, id) = (self.root.clone(), id.clone());
+        blocking(move || integrity(&root, &id)).await
+    }
+
+    /// The blobs last written before `cutoff`. Only names the store itself would write are listed;
+    /// anything else under the root is never touched.
+    ///
+    /// # Errors
+    /// A directory could not be read.
+    pub async fn written_before(&self, cutoff: SystemTime) -> io::Result<Vec<BlobId>> {
+        let root = self.root.clone();
+        blocking(move || old_blobs(&root, cutoff)).await
+    }
+
+    /// Removes the blobs; one already gone counts as removed. Only the orphan sweep calls this,
+    /// under the sweep lock, after it found no row naming them.
+    ///
+    /// # Errors
+    /// The disk refused a removal; the ones before it are gone.
+    pub async fn remove_all(&self, ids: Vec<BlobId>) -> io::Result<()> {
+        let root = self.root.clone();
+        blocking(move || remove_blobs(&root, &ids)).await
+    }
+
+    /// Removes temp files last written before `cutoff`, left by a write that stopped before its
+    /// rename, and returns how many went.
+    ///
+    /// # Errors
+    /// The temp directory could not be read or a file could not be removed.
+    pub async fn remove_temp_before(&self, cutoff: SystemTime) -> io::Result<usize> {
+        let temp = self.root.join(TEMP_DIR);
+        blocking(move || remove_old_files(&temp, cutoff)).await
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
+}
+
+fn all_present(root: &Path, ids: &[BlobId]) -> io::Result<bool> {
+    let present = ids
+        .iter()
+        .map(|id| root.join(id.storage_path()).try_exists())
+        .collect::<io::Result<Vec<bool>>>()?;
+    Ok(present.into_iter().all(|found| found))
+}
+
+fn integrity(root: &Path, id: &BlobId) -> io::Result<Integrity> {
+    match hash_file(&root.join(id.storage_path())) {
+        Ok(found) if found == *id => Ok(Integrity::Intact),
+        Ok(_) => Ok(Integrity::Altered),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Integrity::Missing),
+        Err(error) => Err(error),
+    }
+}
+
+fn hash_file(path: &Path) -> io::Result<BlobId> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; HASH_CHUNK_BYTES];
+    let mut read = file.read(&mut buffer)?;
+    while read > 0 {
+        hasher.update(buffer.get(..read).unwrap_or_default());
+        read = file.read(&mut buffer)?;
+    }
+    Ok(BlobId(hex(&hasher.finalize())))
+}
+
+fn old_blobs(root: &Path, cutoff: SystemTime) -> io::Result<Vec<BlobId>> {
+    let mut leaves = Vec::new();
+    for top in fanout_dirs(root)? {
+        leaves.extend(fanout_dirs(&top)?);
+    }
+    let mut found = Vec::new();
+    for leaf in leaves {
+        found.extend(old_blobs_in(root, &leaf, cutoff)?);
+    }
+    Ok(found)
+}
+
+/// The blobs in one `ab/cd` directory written before `cutoff`; a name that is not the hash of
+/// its own place is not a blob and is left alone.
+fn old_blobs_in(root: &Path, leaf: &Path, cutoff: SystemTime) -> io::Result<Vec<BlobId>> {
+    let blobs = entries(leaf)?.into_iter().filter_map(|entry| {
+        let id = BlobId::parse(&entry.name)?;
+        (root.join(id.storage_path()) == entry.path).then_some((id, entry.path))
+    });
+    let mut found = Vec::new();
+    for (id, path) in blobs {
+        found.extend(older_than(&path, cutoff)?.then_some(id));
+    }
+    Ok(found)
+}
+
+fn remove_blobs(root: &Path, ids: &[BlobId]) -> io::Result<()> {
+    for id in ids {
+        ignore_missing(std::fs::remove_file(root.join(id.storage_path())))?;
+    }
+    Ok(())
+}
+
+fn remove_old_files(dir: &Path, cutoff: SystemTime) -> io::Result<usize> {
+    let mut old = Vec::new();
+    for entry in entries(dir)?.into_iter().filter(|entry| !entry.is_dir) {
+        old.extend(older_than(&entry.path, cutoff)?.then_some(entry.path));
+    }
+    for path in &old {
+        ignore_missing(std::fs::remove_file(path))?;
+    }
+    Ok(old.len())
+}
+
+/// The two-hex-digit subdirectories of `dir`; the temp directory and strays are skipped.
+fn fanout_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let is_fanout = |entry: &Entry| {
+        entry.is_dir && entry.name.len() == FANOUT_NAME_LEN && entry.name.bytes().all(is_lower_hex)
+    };
+    Ok(entries(dir)?
+        .into_iter()
+        .filter(is_fanout)
+        .map(|entry| entry.path)
+        .collect())
+}
+
+fn is_lower_hex(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+}
+
+/// The entries of `dir` with UTF-8 names; a missing directory has none.
+fn entries(dir: &Path) -> io::Result<Vec<Entry>> {
+    let reader = match std::fs::read_dir(dir) {
+        Ok(reader) => reader,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in reader {
+        found.extend(entry_of(&entry?)?);
+    }
+    Ok(found)
+}
+
+fn entry_of(entry: &std::fs::DirEntry) -> io::Result<Option<Entry>> {
+    let is_dir = entry.file_type()?.is_dir();
+    Ok(entry.file_name().into_string().ok().map(|name| Entry {
+        name,
+        path: entry.path(),
+        is_dir,
+    }))
+}
+
+/// Whether the file was last written before `cutoff`; a file removed meanwhile is not.
+fn older_than(path: &Path, cutoff: SystemTime) -> io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.modified()? < cutoff),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
     }
 }
 
