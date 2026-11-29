@@ -22,6 +22,7 @@ pub mod queue;
 pub(crate) mod reply;
 mod request_action_route;
 mod request_actions;
+mod request_bulk;
 mod request_create;
 mod request_post;
 mod request_reads;

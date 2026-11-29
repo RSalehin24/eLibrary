@@ -19,6 +19,7 @@ use crate::job_actions::{cancel_route, retry_route};
 use crate::job_reads::{attempts_route, audit_route, job_route, jobs_route, request_log_route};
 use crate::reply::Failure;
 use crate::request_action_route::action_route;
+use crate::request_bulk::bulk_route;
 use crate::request_post::create_route;
 use crate::request_reads::{list_route, one_route};
 use crate::review_reads::{document_route, review_route};
@@ -45,6 +46,7 @@ pub fn routes(signed: SignedIn) -> Router {
             "/api/ingestion/requests",
             get(list_route).post(create_route),
         )
+        .route("/api/ingestion/requests/bulk-actions", post(bulk_route))
         .route("/api/ingestion/requests/{id}", get(one_route))
         .route("/api/ingestion/requests/{id}/log", get(request_log_route))
         .route("/api/ingestion/requests/{id}/document", get(document_route))

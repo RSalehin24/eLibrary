@@ -26,6 +26,8 @@ pub(crate) enum Failure {
     PeerUnavailable,
     /// Another active request exists for the source; its id helps the operator.
     Conflict(Option<Uuid>),
+    /// More items than a bulk action allows.
+    LimitExceeded,
     /// The state machine forbids the action here; what it allows from this state.
     InvalidTransition(Vec<&'static str>),
     /// The `Idempotency-Key` was used for another source.
@@ -58,6 +60,11 @@ impl IntoResponse for Failure {
                 Some(PEER_RETRY_SECONDS),
             ),
             Self::Conflict(existing) => conflict(existing),
+            Self::LimitExceeded => common(
+                CommonErrorCode::LimitExceeded,
+                "Too many requests named in one action.",
+                None,
+            ),
             Self::InvalidTransition(allowed) => transition(&allowed),
             Self::IdempotencyConflict => common(
                 CommonErrorCode::IdempotencyConflict,

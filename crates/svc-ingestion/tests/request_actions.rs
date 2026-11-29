@@ -10,6 +10,7 @@ use platform_testkit::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use svc_ingestion::MIGRATIONS;
+use uuid::Uuid;
 
 const HOST: &str = "books.example";
 
@@ -376,4 +377,115 @@ async fn reprocessing_without_a_cache_scrapes_again() -> Result<(), Failure> {
         "a queued request cannot be reprocessed"
     );
     Ok(())
+}
+
+async fn bulk(app: &Router, body: &str) -> Result<Answered, Failure> {
+    post(
+        app,
+        ("/api/ingestion/requests/bulk-actions", body),
+        "unused",
+    )
+    .await
+}
+
+fn result_of<'a>(answered: &'a Answered, id: &str) -> Option<&'a Value> {
+    let all = answered.json.get("results").and_then(Value::as_array)?;
+    all.iter()
+        .find(|r| r.get("request_id").and_then(Value::as_str) == Some(id))
+}
+
+async fn two_requests(pool: &PgPool, app: &Router) -> Result<(String, String), Failure> {
+    let queued = made(app, ("a", "k1")).await?;
+    let done = made(app, ("b", "k2")).await?;
+    sqlx::query("update requests set status = 'done', outcome = 'built' where id = $1::uuid")
+        .bind(&done)
+        .execute(pool)
+        .await?;
+    Ok((queued, done))
+}
+
+fn code_in<'a>(answered: &'a Answered, id: &str) -> Option<&'a Value> {
+    result_of(answered, id).and_then(|r| r.get("code"))
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_bulk_cancel_reports_each_item_and_one_refusal_undoes_nothing() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let (queued, done) = two_requests(&pool, &app).await?;
+    let unknown = "00000000-0000-7000-8000-000000000999";
+    let ids = [&queued, &done, unknown, &queued];
+    let body = json!({"action": "cancel", "request_ids": ids}).to_string();
+    let answered = bulk(&app, &body).await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    let count = answered
+        .json
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::len);
+    assert_eq!(count, Some(3), "a repeated id is one item");
+    assert_eq!(
+        result_of(&answered, &queued),
+        Some(&json!({"request_id": queued, "ok": true}))
+    );
+    assert_eq!(
+        code_in(&answered, &done),
+        Some(&json!("invalid_transition"))
+    );
+    assert_eq!(code_in(&answered, unknown), Some(&json!("not_found")));
+    let cancelled = vec![("scrape".to_owned(), "cancelled".to_owned())];
+    assert_eq!(jobs(&pool, &queued).await?, cancelled);
+    let again = bulk(&app, &body).await?;
+    assert_eq!(code_in(&again, &queued), Some(&json!("invalid_transition")));
+    Ok(())
+}
+
+async fn bulk_refused(app: &Router, cases: &[(String, StatusCode, &str)]) -> Result<(), Failure> {
+    for (body, status, code) in cases {
+        let answered = bulk(app, body).await?;
+        assert_eq!(
+            (answered.status, answered.code()),
+            (*status, Some(*code)),
+            "{body}"
+        );
+    }
+    Ok(())
+}
+
+fn bad_bulk_bodies() -> Vec<(String, StatusCode, &'static str)> {
+    let many: Vec<String> = (1..=101_u128)
+        .map(|n| Uuid::from_u128(n).to_string())
+        .collect();
+    let one = "00000000-0000-7000-8000-000000000001";
+    let bodies = [
+        json!({"action": "cancel", "request_ids": many}),
+        json!({"action": "cancel", "request_ids": []}),
+        json!({"action": "explode", "request_ids": [one]}),
+        json!({"action": "cancel"}),
+        json!({"action": "cancel", "request_ids": ["x"]}),
+        json!("not an object"),
+    ];
+    let codes = [
+        "limit_exceeded",
+        "validation_failed",
+        "validation_failed",
+        "validation_failed",
+        "validation_failed",
+        "validation_failed",
+    ];
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    bodies
+        .iter()
+        .zip(codes)
+        .map(|(body, code)| (body.to_string(), invalid, code))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_bulk_action_is_bounded_and_validated() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    bulk_refused(&app, &bad_bulk_bodies()).await
 }
