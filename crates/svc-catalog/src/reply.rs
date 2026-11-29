@@ -59,6 +59,17 @@ pub(crate) enum Failure {
     Internal,
 }
 
+const DUPLICATE_FILTER: (StatusCode, &str, &str) = (
+    StatusCode::CONFLICT,
+    "duplicate_saved_filter",
+    "You already have a saved filter with this name.",
+);
+const TOO_MANY_FILTERS: (StatusCode, &str, &str) = (
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "limit_exceeded",
+    "You have as many saved filters as allowed.",
+);
+
 /// The catalog-specific codes this stage returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogCode {
@@ -68,6 +79,10 @@ pub(crate) enum CatalogCode {
     InvalidArtifact,
     /// No Kindle address at the index, or a file above the Kindle size cap.
     KindleNotAvailable,
+    /// The user already has a saved filter with this name.
+    DuplicateSavedFilter,
+    /// The user has as many saved filters as allowed.
+    TooManySavedFilters,
 }
 
 impl CatalogCode {
@@ -93,6 +108,8 @@ impl CatalogCode {
                 "kindle_not_available",
                 "This book cannot be sent to that Kindle address.",
             ),
+            Self::DuplicateSavedFilter => DUPLICATE_FILTER,
+            Self::TooManySavedFilters => TOO_MANY_FILTERS,
         }
     }
 }

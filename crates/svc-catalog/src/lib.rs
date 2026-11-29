@@ -34,6 +34,7 @@ mod range;
 mod reply;
 pub mod search_index;
 mod search_query;
+mod shelf;
 mod signed_in;
 mod slug;
 mod store;

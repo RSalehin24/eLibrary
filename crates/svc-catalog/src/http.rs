@@ -104,6 +104,12 @@ enum Plan {
     Ordered(Option<Query>, Sort, Option<SearchCursor>),
 }
 
+/// Whether a query string is a list query this service accepts (saved filters are checked with
+/// it, so applying one cannot fail later).
+pub(crate) fn valid_list_query(raw: &str) -> bool {
+    parse_list(Some(raw)).is_ok()
+}
+
 fn parse_list(raw: Option<&str>) -> Result<(ListQuery, Plan), Failure> {
     let mut query = ListQuery {
         after: None,

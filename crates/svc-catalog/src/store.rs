@@ -156,6 +156,18 @@ pub(crate) async fn list(
     })
 }
 
+/// The cursor after the last kept row of a list with `micros` and `book_id` columns, when more
+/// rows follow.
+pub(crate) fn next_cursor(kept: &[&PgRow], more: bool) -> Result<Option<Cursor>, sqlx::Error> {
+    let Some(row) = kept.last().filter(|_| more) else {
+        return Ok(None);
+    };
+    Ok(Some(Cursor {
+        micros: row.try_get("micros")?,
+        book_id: row.try_get("book_id")?,
+    }))
+}
+
 pub(crate) async fn cards_of(pool: &PgPool, rows: &[&PgRow]) -> Result<Vec<Card>, sqlx::Error> {
     let versions = rows
         .iter()
