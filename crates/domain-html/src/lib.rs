@@ -1,13 +1,19 @@
 //! The allow-list HTML sanitizer shared by catalog, ingestion and reader (D-119). `SafeHtml` is
 //! produced only by [`sanitize`] (planning/03-correctness/type-driven-design.md T-7): the output is
 //! serialized by the sanitizer, never by joining input strings, and sanitizing twice changes
-//! nothing. Each [`Profile`] pins its own allow-list in code, so every service applies the same one.
+//! nothing. Each [`Profile`] pins its own allow-list in code, so every service applies the same one;
+//! the reader's whole-book profile is [`sanitize_reading`], which also rewrites links.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::LazyLock;
 
 use ammonia::{Builder, UrlRelative};
+
+mod reading;
+mod style;
+
+pub use reading::{LinkMap, MAX_SECTION_BYTES, sanitize_reading};
 
 /// Largest accepted preview input (limits table, provisional, assistant proposal). Ammonia does
 /// not bound depth or node count, so the input size bounds the work instead.

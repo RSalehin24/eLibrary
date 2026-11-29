@@ -25,6 +25,13 @@ Determinism: output is a pure function of the EPUB bytes and `parser_version` (s
 - Output is serialized by the sanitizer, never by string concatenation of input; the sanitizer is idempotent (`sanitize(sanitize(x)) = sanitize(x)`) and returns `SafeHtml`, the only type the package writer takes.
 - Parsing is bounded (depth, node count, attribute length) so hostile input fails the build, never panics or exhausts memory (a 64 MiB per-request allocation guard applies).
 
+### The reading profile as built (`domain-html::sanitize_reading`, 2026-11-29)
+
+- Elements: the allow-list above plus `p`, `dl`/`dt`/`dd`, `pre`, `code`, `u`, `s`, `small`, `mark`, `q`, `abbr`, `bdi`/`bdo`, `figcaption`, `colgroup`/`col` and the sectioning elements `section`, `article`, `aside`, `main`; other elements are unwrapped keeping their text. Attributes: `lang`, `dir` (`ltr`, `rtl`, `auto`), `id`, `class`, `style` on every element; `href` on `a`; `src`, `alt` on `img`; `colspan`, `rowspan` on cells; `span` on `col` and `colgroup`.
+- Narrowed values: an `id` starts with a letter and uses letters, digits, `_ - . :` (128 characters at most); a class token is the same without `:` (64 at most); `lang` is a BCP 47 shape; spans are 1 to 4 digits. `style` keeps only `text-align`, `font-style`, `font-weight`, `text-indent` and `margin-top/right/bottom/left` (lengths `0`, or up to 3 digits and a fraction in `em`, `rem` or `%`), written in one canonical form; `!important`, other properties, other units and every URL are dropped (D-126).
+- Links go through a `LinkMap` supplied by the reader: only relative references reach it, every absolute URL (`https:`, `mailto:`, `javascript:`, `data:`) is dropped by the sanitizer itself. The reader's map answers `#section:<section_id>[#fragment]` for another spine document, `#resource:<sha256>` for a package resource, and keeps `#fragment` inside a section; anything else is dropped. A map must return its own answers unchanged, which is what makes the profile idempotent.
+- `epub:type` is not carried over yet (the spec maps it to `data-` attributes; nothing uses it so far). Ids are not namespaced per section: web must render each chapter in its own scope. A section over 8 MiB is refused (`MAX_SECTION_BYTES`, provisional).
+
 ## Package contract (REQ-RDR-008, 025)
 
 One response, shape in the [HTTP contract](../../07-contracts/http/reader.md): `{book_id, version_id, parser_version, manifest, toc, chapters[{id, title, html}], resources[{id, media_type, sha256, data}]}`. Served only after identity verification with redemption; `private, no-store`, nosniff and a CSP that forbids script and external loads. No per-chapter route, no EPUB route.
