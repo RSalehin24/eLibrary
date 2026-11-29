@@ -41,6 +41,8 @@ WEEKLY_CAP = 99  # D-108: stop unattended work at 99 % of the weekly limit
 FIVE_HOUR_CAP = 100
 MAX_LAUNCHES_PER_HOUR = 4  # runaway guard
 TICK_MINUTES = 15
+ACTIVE_GRACE = 20 * 60  # D-128: stay awake this long after the last hook of any session
+TOUCH_EVERY = 60  # at most one activity write per minute
 CMD_TIMEOUT = 60
 
 NEW_PROMPT = (
@@ -264,8 +266,22 @@ def keep_awake(on: bool) -> None:
         log("PC may sleep again")
 
 
+def recent_activity(t: float) -> bool:
+    """D-128: some Claude session of this project (autopilot or manual) ran a hook lately."""
+    return t - read_json(STATE / "activity.json", {}).get("at", 0) < ACTIVE_GRACE
+
+
+def touch_activity(t: float, sid: str) -> None:
+    """D-128: a working session holds the sleep lock whether or not the autopilot is paused, so a
+    manual session (or a paused autopilot) never lets the PC fall asleep under it."""
+    if t - read_json(STATE / "activity.json", {}).get("at", 0) < TOUCH_EVERY:
+        return
+    write_json(STATE / "activity.json", {"at": t, "session": sid[:8]})
+    keep_awake(True)
+
+
 def pause(reason: str) -> None:
-    keep_awake(False)
+    keep_awake(recent_activity(now()))
     write_json(STATE / "paused.json", {"reason": reason, "at": now()})
     log(f"paused: {reason}")
     notify(f"Paused: {reason}")
@@ -344,6 +360,8 @@ def cmd_hook(_args) -> None:
     ev = data.get("hook_event_name")
     sid = data.get("session_id") or "unknown"
     t = now()
+    if ev != "StopFailure":
+        touch_activity(t, sid)
     cur = current()
     auto = bool(cur and cur.get("session_id") == sid)
     s = update_session(sid, last_event=ev, last_event_ts=t)
@@ -462,14 +480,14 @@ def cmd_tick(_args) -> None:
 def tick() -> None:
     t = now()
     if (STATE / "paused.json").exists():
-        keep_awake(False)
+        keep_awake(recent_activity(t))
         return
     cur = current()
     listing = agents()
     wait = limit_wait(t)
     weekly = weekly_wait(t)
     session_running = bool(cur and is_alive(find_agent(cur["session_id"], listing)))
-    keep_awake(session_running or not weekly or weekly - t < 3600)
+    keep_awake(session_running or recent_activity(t) or not weekly or weekly - t < 3600)
     if cur:
         sid = cur["session_id"]
         a = find_agent(sid, listing)
