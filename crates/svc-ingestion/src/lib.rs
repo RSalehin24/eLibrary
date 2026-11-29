@@ -16,6 +16,8 @@ pub mod identity_link;
 pub mod manifest;
 pub mod queue;
 pub(crate) mod reply;
+mod request_action_route;
+mod request_actions;
 mod request_create;
 mod request_post;
 mod request_reads;

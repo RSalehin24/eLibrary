@@ -26,6 +26,8 @@ pub(crate) enum Failure {
     PeerUnavailable,
     /// Another active request exists for the source; its id helps the operator.
     Conflict(Option<Uuid>),
+    /// The state machine forbids the action here; what it allows from this state.
+    InvalidTransition(Vec<&'static str>),
     /// The `Idempotency-Key` was used for another source.
     IdempotencyConflict,
     /// The database that holds the queue did not answer.
@@ -56,6 +58,7 @@ impl IntoResponse for Failure {
                 Some(PEER_RETRY_SECONDS),
             ),
             Self::Conflict(existing) => conflict(existing),
+            Self::InvalidTransition(allowed) => transition(&allowed),
             Self::IdempotencyConflict => common(
                 CommonErrorCode::IdempotencyConflict,
                 "This key was used for a different request.",
@@ -74,6 +77,21 @@ impl IntoResponse for Failure {
             Self::Internal => common(CommonErrorCode::InternalError, BROKEN, None),
         }
     }
+}
+
+fn transition(allowed: &[&str]) -> Response {
+    let code = CommonErrorCode::InvalidTransition;
+    let body = ErrorEnvelope {
+        error: ErrorBody {
+            code: code.as_str().to_owned(),
+            message: "This is not possible in the request's current state.".to_owned(),
+            request_id: String::new(),
+            details: Some(serde_json::json!({ "allowed": allowed })),
+        },
+    };
+    let status =
+        StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    private_json(status, &body)
 }
 
 fn conflict(existing: Option<Uuid>) -> Response {

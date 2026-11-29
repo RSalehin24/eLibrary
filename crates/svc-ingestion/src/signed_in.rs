@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
-use axum::routing::get;
+use axum::routing::{get, post};
 use platform_service_token::{Verifier, bearer_token};
 use platform_time::Clock;
 use sqlx::PgPool;
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::reply::Failure;
+use crate::request_action_route::action_route;
 use crate::request_post::create_route;
 use crate::request_reads::{list_route, one_route};
 
@@ -41,6 +42,10 @@ pub fn routes(signed: SignedIn) -> Router {
             get(list_route).post(create_route),
         )
         .route("/api/ingestion/requests/{id}", get(one_route))
+        .route(
+            "/api/ingestion/requests/{id}/actions/{action}",
+            post(action_route),
+        )
         .with_state(Arc::new(signed))
 }
 

@@ -1,0 +1,263 @@
+//! `POST /requests/{id}/actions/{action}` through the router against a real Postgres and a stub
+//! identity on a real socket: ignored in a plain `cargo test`; run by gate Q4.
+
+mod common;
+
+use axum::Router;
+use axum::http::StatusCode;
+use common::{Answered, Call, Failure, get, send, stub_identity, world};
+use platform_testkit::TestDatabase;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use svc_ingestion::MIGRATIONS;
+
+const HOST: &str = "books.example";
+
+async fn app(pool: &PgPool) -> Result<Router, Failure> {
+    let allow = (StatusCode::OK, json!({"decision": "allow"}));
+    world(
+        pool.clone(),
+        stub_identity(allow).await?,
+        vec![HOST.to_owned()],
+    )
+}
+
+async fn post(app: &Router, (path, body): (&str, &str), key: &str) -> Result<Answered, Failure> {
+    let headers = [("Idempotency-Key", key)];
+    let call = Call {
+        method: "POST",
+        path,
+        signed_in: true,
+        body,
+        extra: &headers,
+    };
+    send(app, call).await
+}
+
+/// Creates a request for `slug` through the API and returns its id.
+async fn made(app: &Router, (slug, key): (&str, &str)) -> Result<String, Failure> {
+    let body = json!({"source_url": format!("https://{HOST}/books/{slug}/")}).to_string();
+    let answered = post(app, ("/api/ingestion/requests", &body), key).await?;
+    assert_eq!(answered.status, StatusCode::CREATED);
+    Ok(answered
+        .json
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("id")?
+        .to_owned())
+}
+
+async fn act(app: &Router, (id, action): (&str, &str), body: &str) -> Result<Answered, Failure> {
+    let path = format!("/api/ingestion/requests/{id}/actions/{action}");
+    post(app, (&path, body), "unused").await
+}
+
+fn text<'a>(answered: &'a Answered, name: &str) -> Option<&'a str> {
+    answered.json.get(name).and_then(Value::as_str)
+}
+
+async fn jobs(pool: &PgPool, id: &str) -> Result<Vec<(String, String)>, Failure> {
+    Ok(sqlx::query_as(
+        "select kind, state from jobs where request_id = $1::uuid order by created_at, id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Makes the request's only job look claimed by a worker.
+async fn running(pool: &PgPool, id: &str) -> Result<(), Failure> {
+    sqlx::query(
+        "update jobs set state = 'running', lease_owner = 'w', attempt = 1,
+            lease_expires_at = now() + interval '5 minutes', started_at = now()
+          where request_id = $1::uuid",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    sqlx::query("update requests set status = 'running' where id = $1::uuid")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Makes the request failed, with its job failed and a cursor to resume from.
+async fn failed(pool: &PgPool, id: &str) -> Result<(), Failure> {
+    sqlx::query(
+        "update jobs set state = 'failed', finished_at = now(), error_class = 'permanent',
+            error_code = 'x', cursor = '{\"page\": 4}'::jsonb where request_id = $1::uuid",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    sqlx::query("update requests set status = 'failed', outcome = 'failed' where id = $1::uuid")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn cancelling_a_queued_request_cancels_its_job() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    let answered = act(&app, (&id, "cancel"), "").await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    assert_eq!(text(&answered, "status"), Some("cancelled"));
+    let shown = get(&app, &format!("/api/ingestion/requests/{id}"), true).await?;
+    assert_eq!(text(&shown, "status"), Some("cancelled"));
+    assert_eq!(
+        jobs(&pool, &id).await?,
+        vec![("scrape".to_owned(), "cancelled".to_owned())]
+    );
+    let audit: i64 = sqlx::query_scalar(
+        "select count(*) from audit_log where target_id = $1::uuid and action like 'request.%'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert!(audit >= 2, "create and cancel are both audited");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn cancelling_a_running_request_only_sets_the_flags() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    running(&pool, &id).await?;
+    let answered = act(&app, (&id, "cancel"), "").await?;
+    assert_eq!(text(&answered, "status"), Some("running"));
+    assert_eq!(answered.json.get("cancel_requested"), Some(&json!(true)));
+    let flagged: bool =
+        sqlx::query_scalar("select cancel_requested from jobs where request_id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await?;
+    assert!(flagged);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn retrying_a_failed_request_starts_its_step_again_from_the_cursor() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    failed(&pool, &id).await?;
+    let answered = act(&app, (&id, "retry"), r#"{"force_generate": false}"#).await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    assert_eq!(text(&answered, "status"), Some("queued"));
+    assert_eq!(text(&answered, "step"), Some("scrape"));
+    let all = jobs(&pool, &id).await?;
+    assert_eq!(all.len(), 2);
+    assert_eq!(
+        all.last(),
+        Some(&("scrape".to_owned(), "queued".to_owned()))
+    );
+    let cursor: Value = sqlx::query_scalar(
+        "select cursor from jobs where request_id = $1::uuid and state = 'queued'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(cursor, json!({"page": 4}));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_retry_whose_source_is_taken_again_is_a_conflict() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let first = made(&app, ("a", "k1")).await?;
+    failed(&pool, &first).await?;
+    let second = made(&app, ("a", "k2")).await?;
+    let answered = act(&app, (&first, "retry"), "").await?;
+    assert_eq!(
+        (answered.status, answered.code()),
+        (StatusCode::CONFLICT, Some("conflict"))
+    );
+    assert_eq!(jobs(&pool, &first).await?.len(), 1);
+    assert_eq!(jobs(&pool, &second).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_discarded_request_cannot_be_retried() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    failed(&pool, &id).await?;
+    let discarded = act(&app, (&id, "discard"), "").await?;
+    assert_eq!(text(&discarded, "status"), Some("cancelled"));
+    let again = act(&app, (&id, "retry"), "").await?;
+    assert_eq!(
+        (again.status, again.code()),
+        (StatusCode::CONFLICT, Some("invalid_transition"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_forbidden_action_lists_what_the_state_allows() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    let answered = act(&app, (&id, "retry"), "").await?;
+    assert_eq!(
+        (answered.status, answered.code()),
+        (StatusCode::CONFLICT, Some("invalid_transition"))
+    );
+    let allowed = answered
+        .json
+        .pointer("/error/details/allowed")
+        .and_then(Value::as_array);
+    assert!(
+        allowed.is_some_and(|list| list.contains(&json!("cancel_requested"))),
+        "{allowed:?}"
+    );
+    assert_eq!(jobs(&pool, &id).await?.len(), 1);
+    Ok(())
+}
+
+async fn refused(app: &Router, id: &str, cases: &[(&str, &str)]) -> Result<(), Failure> {
+    for (action, body) in cases {
+        let answered = act(app, (id, action), body).await?;
+        assert_eq!(
+            (answered.status, answered.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("validation_failed")),
+            "{action} {body}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn unknown_or_unbuilt_actions_and_options_are_refused() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    failed(&pool, &id).await?;
+    let cases = [
+        ("explode", ""),
+        ("reprocess", ""),
+        ("retry", "not json"),
+        ("retry", r#"{"force_generate": true}"#),
+        ("retry", r#"{"other": 1}"#),
+    ];
+    refused(&app, &id, &cases).await?;
+    let missing = act(&app, ("00000000-0000-7000-8000-000000000999", "cancel"), "").await?;
+    assert_eq!(
+        (missing.status, missing.code()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+    Ok(())
+}
