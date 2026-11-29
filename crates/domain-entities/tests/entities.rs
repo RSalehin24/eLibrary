@@ -172,3 +172,20 @@ proptest! {
         prop_assert_eq!(words(&joined), words(&text));
     }
 }
+
+#[test]
+fn edition_numbers_come_from_whole_ordinal_words_or_small_numbers() -> Result<(), Failure> {
+    use domain_entities::{Ordinals, edition_number};
+    let ordinals = Ordinals::new(vec![
+        (1, lexicon("one", "প্রথম\n")?),
+        (2, lexicon("two", "দ্বিতীয়\n")?),
+    ]);
+    assert_eq!(edition_number("প্রথম সংস্করণ", &ordinals), Some(1));
+    assert_eq!(edition_number("দ্বিতীয় মুদ্রণ ২০১৫", &ordinals), Some(2));
+    assert_eq!(edition_number("সংস্করণ ৩", &ordinals), Some(3));
+    // A longer word, a year and no number at all give none.
+    assert_eq!(edition_number("প্রথমা সংস্করণ", &ordinals), None);
+    assert_eq!(edition_number("২০১৫", &ordinals), None);
+    assert_eq!(edition_number("পরিমার্জিত সংস্করণ", &ordinals), None);
+    Ok(())
+}

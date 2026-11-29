@@ -4,6 +4,7 @@
 
 mod dates;
 mod duplicate;
+mod editions;
 mod labels;
 mod orgs;
 mod people;
@@ -14,6 +15,7 @@ pub use duplicate::{
     AuthorOverlap, CandidateFacts, Comparison, Decision, Outcome, ProbeFacts, Reason,
     classify_match,
 };
+pub use editions::{Ordinals, edition_number};
 pub use labels::{Field, InfoLine, Labels, Role, parse_info_line};
 pub use orgs::{Org, OrgLexicons, OrgVerdict, assess_org};
 pub use people::{Credit, NameLexicons, Person, Verdict, assess, credits};
