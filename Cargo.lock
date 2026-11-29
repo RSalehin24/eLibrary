@@ -503,6 +503,7 @@ dependencies = [
 name = "domain-entities"
 version = "0.1.0"
 dependencies = [
+ "domain-document",
  "domain-ruleset",
  "domain-text",
  "proptest",
