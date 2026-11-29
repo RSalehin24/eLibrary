@@ -27,6 +27,7 @@ elibrary/                       (this repository; legacy kept read-only in archi
 │   │   ├── domain-credentials  Argon2id password hashing (salt injected) and TOTP (RFC 6238), pure
 │   │   ├── domain-access       Scopes, Roles, Grants, decide() (used by identity only), reading-ticket type (verified by asking identity, D-37)
 │   │   ├── domain-document     Block IR, SectionTree, CanonicalDocument, conservation checker
+│   │   ├── domain-structure    Type A structure (source contents to a section tree skeleton, page attachment), section ids
 │   │   ├── domain-classify     labels, evidence, lexicons, conflict resolution
 │   │   ├── domain-entities     name parsing, roles, alias matching, duplicate policy
 │   │   ├── domain-html         the shared allow-list sanitizer: `sanitize(Profile, &str) -> SafeHtml` on `ammonia` (D-119)
