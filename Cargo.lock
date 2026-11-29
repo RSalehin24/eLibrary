@@ -2272,6 +2272,11 @@ name = "svc-ingestion"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "contracts-ids",
+ "domain-classify",
+ "domain-compose",
+ "domain-structure",
+ "domain-text",
  "platform-http",
  "platform-obs",
  "platform-random",

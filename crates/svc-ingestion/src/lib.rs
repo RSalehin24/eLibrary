@@ -7,6 +7,7 @@ use sqlx::migrate::Migrator;
 pub static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 pub mod attempts;
+pub mod manifest;
 pub mod queue;
 pub mod requests;
 pub mod retry;

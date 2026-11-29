@@ -52,7 +52,8 @@ Rules the composer (`crates/domain-compose`, a pure function `compose(manifest, 
 3. **Completeness (REQ-ING-018).** Every leaf of the contents is counted: `fetched` (blocks found), `empty_at_source` (state `empty_at_source`, or a page that held only chrome) or missing (`locked`, `unreachable`, a cache file that is gone, an unreadable page, or no manifest entry). `missing` must be empty to build; each case is also an `Issue`, never silent. A parent page is optional.
 4. **Conservation.** Every block and chrome block of every page read goes into one ledger; chrome is dropped as `SourceChrome`, the tree and the front and back placement account for the rest, and `verify` runs before the result is returned. A lost block is `ComposeError::Conservation`, never a pass.
 5. **Block ids** include the page's url key as well as its hash (I-42), so two chapters with identical bodies stay apart.
-6. **Not here yet:** a contents-less source (Type B), images and the cover, entities from the book-info lines, the label and template file readers, the JSON reader for the manifest and the `curate` executor.
+6. **The file** (`svc-ingestion::manifest::parse`, strict): one JSON object with `version` 1, `book` (UUID), `landing` and `pages[]` (`{url_key, sha256, state}`), `toc[]` (`{path, title, depth}`) and `hints` (`{title, author}`, each text or null); a missing field, a wrong type, an unknown key or state, a depth above 255, more than 20,000 entries (my limit) or a file over 16 MiB (my limit) is refused with its reason. Entities from the book-information slot: `domain-compose::facts_of` ([entities](../entities/README.md)).
+7. **Not here yet:** a contents-less source (Type B), images and the cover, the label and template file readers, the manifest writer (the scrape job) and the `curate` executor.
 
 ## Source credential (REQ-ING-011)
 
