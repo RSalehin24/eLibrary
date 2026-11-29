@@ -2225,11 +2225,13 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "sqlx",
  "thiserror",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "uuid",
  "zip",
 ]

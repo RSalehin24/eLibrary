@@ -16,6 +16,8 @@ pub mod epub_zip;
 pub mod events;
 pub mod retry;
 pub mod runner;
+pub mod section_id;
+pub mod text_layer;
 
 /// The `reader` database schema, embedded; applied only by the `migrate` one-shot.
 pub static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");

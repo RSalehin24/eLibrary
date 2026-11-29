@@ -1,0 +1,62 @@
+[
+ {
+  "name": "plain paragraphs",
+  "html": "<p>আমি বাংলায় গান গাই।</p><p>দ্বিতীয়</p>",
+  "text": "আমি বাংলায় গান গাই।\nদ্বিতীয়\n",
+  "utf16": 30
+ },
+ {
+  "name": "break and nested inline",
+  "html": "<p>a<em>b<strong>c</strong></em><br>d</p>",
+  "text": "abc\nd\n",
+  "utf16": 6
+ },
+ {
+  "name": "whitespace is kept as written",
+  "html": "<div>\n  <p>x</p>\n  <p>y</p>\n</div>",
+  "text": "\n  \nx\n\n  \ny\n\n",
+  "utf16": 13
+ },
+ {
+  "name": "combining mark in the next element",
+  "html": "<p><span>কে</span><span>া</span> শেষ</p>",
+  "text": "কো শেষ\n",
+  "utf16": 7
+ },
+ {
+  "name": "zwj emoji and a surrogate pair",
+  "html": "<p>👨‍👩‍👧 😀</p>",
+  "text": "👨‍👩‍👧 😀\n",
+  "utf16": 12
+ },
+ {
+  "name": "entities",
+  "html": "<p>&lt;tag&gt; &amp; &quot;q&quot; &#2453; &#x995;&nbsp;end</p>",
+  "text": "<tag> & \"q\" ক ক end\n",
+  "utf16": 20
+ },
+ {
+  "name": "table and list",
+  "html": "<table><tbody><tr><td>১</td><td>২</td></tr></tbody></table><ul><li>এক</li><li>দুই</li></ul>",
+  "text": "১\n২\nএক\nদুই\n",
+  "utf16": 11
+ },
+ {
+  "name": "heading then text and hr",
+  "html": "<h1>শিরোনাম</h1>text<hr>more",
+  "text": "শিরোনাম\ntext\nmore",
+  "utf16": 17
+ },
+ {
+  "name": "empty",
+  "html": "",
+  "text": "",
+  "utf16": 0
+ },
+ {
+  "name": "conjuncts with zwnj",
+  "html": "<p>র‌ক্ষ</p>",
+  "text": "র‌ক্ষ\n",
+  "utf16": 6
+ }
+]

@@ -45,6 +45,16 @@ Web renders the package with its own renderer (REQ-RDR-020, 021, 022). Theming u
 1. **CSS policy (D-126):** stylesheets are dropped; the inline-style allow-list above is kept.
 2. **Text layer (D-127):** as defined in the proposal: text nodes in document order, NFC, one newline per `<br>` and block boundary, UTF-16 offsets; the cross-implementation fixture test (TST-RDR-025) is required.
 
+### The text layer as built (`svc_reader::text_layer`, 2026-11-29)
+
+1. Walk the sanitized section in document order and append every text node as it stands (character references decoded, whitespace untouched, no collapsing).
+2. `<br>` appends one newline.
+3. The start and the end of a block element append one newline, unless the layer is empty or already ends with a newline. Blocks: `p div h1-h6 ul ol li dl dt dd blockquote pre figure figcaption table caption thead tbody tfoot tr td th hr section article aside main colgroup col address details summary header footer nav fieldset legend`; `img`, `a`, `span` and the inline elements are not blocks.
+4. NFC is applied once to the whole result, after the walk.
+5. Offsets are UTF-16 code units of that result.
+
+The fixtures in `crates/svc-reader/tests/fixtures/text-layer.json` (Bengali, a combining mark in the next element, ZWJ and ZWNJ, surrogate pairs, entities, tables) were produced by an independent Python implementation; the Rust code passes them, and the web renderer must pass the same file (TST-RDR-025, still open on the web side).
+
 ## Open items (not decided here)
 
 1. Package size bound and per-section size bound (limits rows to be added).
