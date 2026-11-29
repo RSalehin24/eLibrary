@@ -75,12 +75,12 @@ async fn withdrawn_and_unknown_copies_are_404_and_a_building_one_is_reported() -
         ask(&pool, allow(), SIGNED_IN).await?.status,
         StatusCode::NOT_FOUND
     );
-    copy(&pool, (V1, "withdrawn"), (0, None)).await?;
+    copy(&pool, (BOOK, V1, "withdrawn"), (0, None)).await?;
     assert_eq!(
         ask(&pool, allow(), SIGNED_IN).await?.status,
         StatusCode::NOT_FOUND
     );
-    copy(&pool, (V2, "building"), (20, None)).await?;
+    copy(&pool, (BOOK, V2, "building"), (20, None)).await?;
     let answered = ask(&pool, allow(), SIGNED_IN).await?;
     let body = answered.json();
     assert_eq!(
@@ -98,7 +98,7 @@ async fn withdrawn_and_unknown_copies_are_404_and_a_building_one_is_reported() -
 #[ignore = "needs the throwaway Postgres (gate Q4)"]
 async fn identity_decides_and_an_unanswered_check_never_allows() -> Result<(), Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
-    copy(&pool, (V1, "ready"), (0, Some(("p.json", "h")))).await?;
+    copy(&pool, (BOOK, V1, "ready"), (0, Some(("p.json", "h")))).await?;
     let unavailable = (StatusCode::SERVICE_UNAVAILABLE, "peer_unavailable");
     refused(
         &pool,
@@ -135,8 +135,8 @@ async fn refused(
 #[ignore = "needs the throwaway Postgres (gate Q4)"]
 async fn a_ready_copy_is_reported_over_a_newer_building_one() -> Result<(), Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
-    copy(&pool, (V1, "ready"), (0, Some(("p.json", "h")))).await?;
-    copy(&pool, (V2, "building"), (50, None)).await?;
+    copy(&pool, (BOOK, V1, "ready"), (0, Some(("p.json", "h")))).await?;
+    copy(&pool, (BOOK, V2, "building"), (50, None)).await?;
     let answered = ask(&pool, allow(), SIGNED_IN).await?;
     let body = answered.json();
     assert_eq!(
@@ -154,7 +154,7 @@ async fn a_ready_copy_is_reported_over_a_newer_building_one() -> Result<(), Fail
 #[ignore = "needs the throwaway Postgres (gate Q4)"]
 async fn identity_is_asked_for_read_on_this_book_and_user() -> Result<(), Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
-    copy(&pool, (V1, "ready"), (0, Some(("p.json", "h")))).await?;
+    copy(&pool, (BOOK, V1, "ready"), (0, Some(("p.json", "h")))).await?;
     let (base, stub) = stub_identity(allow()).await?;
     let app = world(pool, base, package_dir()?.0)?;
     assert_eq!(send(&app, COPY, SIGNED_IN).await?.status, StatusCode::OK);

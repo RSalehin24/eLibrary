@@ -22,6 +22,8 @@ mod markup;
 mod opens;
 pub mod package;
 pub mod package_store;
+pub mod personal;
+mod personal_routes;
 mod reading;
 mod ready;
 mod reply;

@@ -15,6 +15,12 @@ Whenever a decision, approval, confirmation, or choice is needed from the user (
 
 Plan documents (`open-decisions.md`) keep the same fields (question, options, recommendation) as the written record, but the *interaction* always happens through the tool. This rule outranks convenience and brevity. If the tool is unavailable, state the question, the options and the recommended option explicitly in text and wait for the reply.
 
+## CONTINUOUS WORK — MANDATORY (owner standing instruction)
+
+When the owner says to keep working (for example "continue until I say otherwise", "I am going away"), Claude MUST keep working through the next steps in `planning/STATUS.md` without stopping midway, without asking "shall I continue?" and without ending the turn after a finished step. Pick the next unblocked step, finish it (gates, docs, STATUS, commit per D-113), and start the next one. Stop only when the owner says so, when every remaining step is blocked on an owner decision, or when the context handoff (75%) is due.
+
+A blocked decision never stops unblocked work: write it down (question, options, recommended option) in `planning/04-architecture/open-decisions.md`, carry on with other steps, and ask it with `AskUserQuestion` when nothing unblocked is left (the DECISION REQUESTS rule still applies: never assume an answer).
+
 ## Coding rules (mandatory)
 Follow `planning/00-charter/engineering-philosophy.md` (the owner's AGENTS.md rules adapted to Rust/TypeScript), `planning/00-charter/working-agreement.md` and `planning/03-correctness/coding-standards.md`.
 

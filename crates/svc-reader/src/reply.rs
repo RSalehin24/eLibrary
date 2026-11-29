@@ -13,6 +13,8 @@ const PEER_RETRY_SECONDS: u64 = 5;
 #[derive(Debug)]
 pub(crate) enum Failure {
     NotFound,
+    /// A request field that is not valid.
+    Invalid(&'static str),
     /// A route reached without a stamped user.
     Unauthenticated,
     /// The call did not carry the gateway's service token.
@@ -86,12 +88,28 @@ impl IntoResponse for Failure {
             Self::RateLimited(wait) => rate_limited(wait),
             Self::PeerUnavailable => common(CommonErrorCode::PeerUnavailable, RETRY, retry),
             Self::NotFound => common(CommonErrorCode::NotFound, NO_BOOK, None),
+            Self::Invalid(field) => invalid(field),
             Self::Unauthenticated => common(CommonErrorCode::Unauthenticated, SIGN_IN, None),
             Self::ServiceToken => common(CommonErrorCode::ServiceTokenInvalid, NO_TOKEN, None),
             Self::Forbidden => common(CommonErrorCode::Forbidden, NOT_ALLOWED, None),
             Self::Internal => common(CommonErrorCode::InternalError, BROKEN, None),
         }
     }
+}
+
+fn invalid(field: &str) -> Response {
+    let code = CommonErrorCode::ValidationFailed;
+    let body = ErrorEnvelope {
+        error: ErrorBody {
+            code: code.as_str().to_owned(),
+            message: "The request has a field that is not valid.".to_owned(),
+            request_id: String::new(),
+            details: Some(serde_json::json!({ "fields": [field] })),
+        },
+    };
+    let status =
+        StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    private_json(status, &body)
 }
 
 fn reader(code: ReaderCode) -> Response {

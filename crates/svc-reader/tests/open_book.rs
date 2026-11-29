@@ -39,7 +39,7 @@ async fn setup() -> Result<Setup, Failure> {
     let path = packages.write((book, version), PACKAGE)?;
     copy(
         &pool,
-        (V1, "ready"),
+        (BOOK, V1, "ready"),
         (0, Some((&path, &sha256_hex(PACKAGE)))),
     )
     .await?;

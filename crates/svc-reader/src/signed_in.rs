@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use platform_service_token::{Verifier, bearer_token};
 use platform_time::Clock;
 use serde::Serialize;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::package_store::PackageStore;
+use crate::personal_routes::{delete_bookmark_route, progress_route};
 use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
 
@@ -42,6 +43,8 @@ pub fn routes(signed: SignedIn) -> Router {
         .route("/api/reader/books/{slug}/copy", get(copy_route))
         .route("/api/reader/books/{slug}/open", post(open_route))
         .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
+        .route("/api/reader/me/progress", get(progress_route))
+        .route("/api/reader/bookmarks/{id}", delete(delete_bookmark_route))
         .with_state(Arc::new(signed))
 }
 

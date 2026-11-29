@@ -213,11 +213,11 @@ pub async fn send(
     })
 }
 
-/// Inserts a copy of the test book `created` seconds after the start; a Ready copy points at
+/// Inserts a copy of `book` `created` seconds after the start; a Ready copy points at
 /// `package` (path and hash).
 pub async fn copy(
     pool: &PgPool,
-    (version, state): (&str, &str),
+    (book, version, state): (&str, &str, &str),
     (created, package): (i64, Option<(&str, &str)>),
 ) -> Result<(), Failure> {
     let at = Instant::from_unix_seconds(1_800_000_000 + created)
@@ -233,7 +233,7 @@ pub async fn copy(
              case when $4 = 'failed' then 'parse_error' end,
              case when $4 = 'withdrawn' then $7 end, $7, $7)",
     )
-    .bind(Uuid::parse_str(BOOK)?)
+    .bind(Uuid::parse_str(book)?)
     .bind(Uuid::parse_str(version)?)
     .bind("a".repeat(64))
     .bind(state)
