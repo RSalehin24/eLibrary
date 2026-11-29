@@ -2,10 +2,14 @@
 //! label, chosen by dynamic programming over the sequence under a grammar. This crate holds the
 //! decoder; the label set, emission rules and grammar are supplied by the caller.
 
+mod back;
+mod dispose;
 mod labels;
 mod rules;
 mod viterbi;
 
-pub use labels::{FrontGrammar, LABELS, Label};
+pub use back::{BackLexicons, classify_back};
+pub use dispose::{Context, Disposed, Fate, Params, Section, dispose};
+pub use labels::{BackGrammar, FrontGrammar, LABELS, Label};
 pub use rules::{Classified, Decision, Hints, Lexicons, classify_front};
 pub use viterbi::{Decoded, Grammar, decode};

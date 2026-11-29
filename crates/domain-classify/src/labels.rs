@@ -18,12 +18,14 @@ pub enum Label {
     Separator,
     InlineToc,
     Chrome,
+    BackHeading,
+    BackProse,
     Body,
     Unclassified,
 }
 
 /// Every label in index order.
-pub const LABELS: [Label; 15] = [
+pub const LABELS: [Label; 17] = [
     Label::Title,
     Label::Subtitle,
     Label::AuthorLine,
@@ -37,6 +39,8 @@ pub const LABELS: [Label; 15] = [
     Label::Separator,
     Label::InlineToc,
     Label::Chrome,
+    Label::BackHeading,
+    Label::BackProse,
     Label::Body,
     Label::Unclassified,
 ];
@@ -64,6 +68,17 @@ fn in_title_group(label: Label) -> bool {
     matches!(label, Label::Title | Label::Subtitle | Label::AuthorLine)
 }
 
+/// Whether `to` may follow `from` inside a front region.
+fn front_step(from: Label, to: Label) -> bool {
+    match (from, to) {
+        (_, Label::Unclassified | Label::Title | Label::BackHeading | Label::BackProse) => false,
+        (Label::Body, next) => next == Label::Body,
+        (_, Label::Subtitle) => from == Label::Title,
+        (_, Label::AuthorLine) => in_title_group(from),
+        _ => true,
+    }
+}
+
 impl Grammar for FrontGrammar {
     fn labels(&self) -> usize {
         LABELS.len()
@@ -71,22 +86,50 @@ impl Grammar for FrontGrammar {
 
     fn start(&self, label: usize) -> Option<i64> {
         let label = Label::from_index(label)?;
-        (label != Label::Unclassified).then_some(0)
+        let usable = !matches!(
+            label,
+            Label::Unclassified | Label::BackHeading | Label::BackProse
+        );
+        usable.then_some(0)
     }
 
     fn step(&self, from: usize, to: usize) -> Option<i64> {
         let (from, to) = (Label::from_index(from)?, Label::from_index(to)?);
-        let legal = match (from, to) {
-            (_, Label::Unclassified | Label::Title) => false,
-            (Label::Body, next) => next == Label::Body,
-            (_, Label::Subtitle) => from == Label::Title,
-            (_, Label::AuthorLine) => in_title_group(from),
-            _ => true,
-        };
-        legal.then_some(0)
+        front_step(from, to).then_some(0)
     }
 
     fn end(&self, label: usize) -> Option<i64> {
         (Label::from_index(label)? == Label::Body).then_some(0)
+    }
+}
+
+/// The grammar of a back region: headings, prose, separators and page furniture in any order;
+/// nothing of the front (title group, book information, dedication) and no `Body`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BackGrammar;
+
+fn in_back(label: Label) -> bool {
+    matches!(
+        label,
+        Label::BackHeading | Label::BackProse | Label::Separator | Label::Chrome
+    )
+}
+
+impl Grammar for BackGrammar {
+    fn labels(&self) -> usize {
+        LABELS.len()
+    }
+
+    fn start(&self, label: usize) -> Option<i64> {
+        Label::from_index(label).filter(|l| in_back(*l)).map(|_| 0)
+    }
+
+    fn step(&self, from: usize, to: usize) -> Option<i64> {
+        let (from, to) = (Label::from_index(from)?, Label::from_index(to)?);
+        (in_back(from) && in_back(to)).then_some(0)
+    }
+
+    fn end(&self, label: usize) -> Option<i64> {
+        self.start(label)
     }
 }

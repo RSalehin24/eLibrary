@@ -44,14 +44,14 @@ pub struct Classified {
     pub margin: Option<i64>,
 }
 
-const SHORT_WORDS: usize = 12;
+pub(crate) const SHORT_WORDS: usize = 12;
 const BODY_FIRST: i64 = 10;
 const NOT_BODY: i64 = -50;
 const KEY_SEPARATORS: [char; 4] = [':', 'ঃ', '–', '—'];
 
-type Fired = Vec<(Label, i64, &'static str)>;
+pub(crate) type Fired = Vec<(Label, i64, &'static str)>;
 
-fn is_heading_like(block: &Block) -> bool {
+pub(crate) fn is_heading_like(block: &Block) -> bool {
     block.marks.has(Mark::StrongOnly) || matches!(block.kind, BlockKind::Heading { .. })
 }
 
@@ -59,7 +59,7 @@ fn key_part(text: &str) -> Option<&str> {
     text.split_once(KEY_SEPARATORS).map(|(key, _)| key)
 }
 
-fn word_count(text: &str) -> usize {
+pub(crate) fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
@@ -69,7 +69,7 @@ fn echoes(text: &str, hint: Option<&DisplayText>) -> bool {
     })
 }
 
-fn rule(
+pub(crate) fn rule(
     on: bool,
     (label, score): (Label, i64),
     id: &'static str,
@@ -116,7 +116,7 @@ fn hint_rules(text: &str, hints: &Hints) -> Fired {
 }
 
 /// The rules that read the markup of the block.
-fn shape_rules(block: &Block) -> Fired {
+pub(crate) fn shape_rules(block: &Block) -> Fired {
     [
         rule(
             block.marks.has(Mark::HasLink),
@@ -172,7 +172,7 @@ fn rules_for(fired: &Fired, label: Label) -> Vec<&'static str> {
         .collect()
 }
 
-fn decision_of(index: usize, fired: &Fired) -> Option<Decision> {
+pub(crate) fn decision_of(index: usize, fired: &Fired) -> Option<Decision> {
     let label = Label::from_index(index)?;
     Some(Decision {
         label,

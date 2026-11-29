@@ -1,52 +1,11 @@
 //! Front-region labeling: rules fire with evidence, the grammar keeps the sequence legal, ties
 //! and low margins are visible (classification README).
 
-use domain_classify::{Hints, Label, Lexicons, classify_front};
-use domain_document::{Block, BlockKind, Mark, Origin, PageRef};
-use domain_html::{Profile, sanitize};
-use domain_ruleset::Lexicon;
-use domain_text::DisplayText;
+mod common;
 
-type Failure = Box<dyn std::error::Error>;
-
-fn lexicon(name: &str, text: &str) -> Result<Lexicon, Failure> {
-    Lexicon::parse(name, text).map_err(|e| format!("{e:?}").into())
-}
-
-fn lexicons() -> Result<Lexicons, Failure> {
-    Ok(Lexicons {
-        dedication_markers: lexicon("dedication", "উৎসর্গ\n")?,
-        info_keys: lexicon("keys", "লেখক\nঅনুবাদক\nপ্রকাশক\nপ্রথম প্রকাশ\n")?,
-        front_headings: lexicon("fronts", "ভূমিকা\nমুখবন্ধ\n")?,
-        chrome_phrases: lexicon("chrome", "বুকমার্ক করুন\nশেয়ার করুন\n")?,
-    })
-}
-
-fn block(n: u32, kind: BlockKind, (text, marks): (&str, &[Mark])) -> Block {
-    let origin = Origin {
-        page: PageRef {
-            url_key: "/b".to_owned(),
-            sha256: "ab".to_owned(),
-        },
-        dom_path: format!("p[{n}]"),
-        ordinal: n,
-    };
-    let html = sanitize(Profile::Inline, text).unwrap_or_else(|_| unreachable!());
-    let mut block = Block::new(origin, kind, (DisplayText::new(text), html));
-    block.marks = marks.iter().fold(block.marks, |m, mark| m.with(*mark));
-    block
-}
-
-fn prose(n: u32, text: &str) -> Block {
-    block(n, BlockKind::Paragraph, (text, &[]))
-}
-
-fn hints() -> Hints {
-    Hints {
-        title: Some(DisplayText::new("বইয়ের নাম")),
-        author: Some(DisplayText::new("লেখকের নাম")),
-    }
-}
+use common::{Failure, block, hints, lexicons, prose, strong};
+use domain_classify::{Label, classify_front};
+use domain_document::{Block, BlockKind, Mark};
 
 fn labels(front: &[Block]) -> Result<Vec<Label>, Failure> {
     let result = classify_front(front, &lexicons()?, &hints()).ok_or("no decoding")?;
@@ -58,9 +17,9 @@ fn typical_front() -> Vec<Block> {
         prose(0, "বইয়ের নাম"),
         prose(1, "লেখকের নাম"),
         prose(2, "লেখক: কেউ একজন"),
-        block(3, BlockKind::Paragraph, ("উৎসর্গ", &[Mark::StrongOnly])),
+        strong(3, "উৎসর্গ"),
         prose(4, "মাকে"),
-        block(5, BlockKind::Paragraph, ("ভূমিকা", &[Mark::StrongOnly])),
+        strong(5, "ভূমিকা"),
         prose(6, "এই বইটি লেখার কারণ অনেক"),
     ]
 }
@@ -100,7 +59,7 @@ fn the_grammar_blocks_a_second_title_and_a_stray_author_line() -> Result<(), Fai
     let front = [
         prose(0, "বইয়ের নাম"),
         prose(1, "বইয়ের নাম"),
-        block(2, BlockKind::Paragraph, ("উৎসর্গ", &[Mark::StrongOnly])),
+        strong(2, "উৎসর্গ"),
         prose(3, "লেখকের নাম"),
     ];
     let seen = labels(&front)?;
