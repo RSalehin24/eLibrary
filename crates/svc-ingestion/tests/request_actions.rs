@@ -248,7 +248,6 @@ async fn unknown_or_unbuilt_actions_and_options_are_refused() -> Result<(), Fail
     failed(&pool, &id).await?;
     let cases = [
         ("explode", ""),
-        ("reprocess", ""),
         ("retry", "not json"),
         ("retry", r#"{"force_generate": true}"#),
         ("retry", r#"{"other": 1}"#),
@@ -320,5 +319,61 @@ async fn retrying_a_failed_job_shows_the_new_job() -> Result<(), Failure> {
     );
     let missing = job_post(&app, "00000000-0000-7000-8000-000000000999", "cancel").await?;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+async fn cached_page(pool: &PgPool, id: &str) -> Result<(), Failure> {
+    sqlx::query(
+        "insert into scrape_pages (request_id, url_key, kind, http_status, sha256, size_bytes, path,
+             leaf_state, fetched_at)
+         values ($1::uuid, '/books/a/', 'landing', 200, $2, 1, 'scrape/x', 'text', now())",
+    )
+    .bind(id)
+    .bind("a".repeat(64))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn reprocessing_with_a_cache_starts_at_curate() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    cached_page(&pool, &id).await?;
+    failed(&pool, &id).await?;
+    let answered = act(&app, (&id, "reprocess"), "").await?;
+    assert_eq!(answered.status, StatusCode::OK);
+    assert_eq!(text(&answered, "status"), Some("queued"));
+    assert_eq!(text(&answered, "step"), Some("curate"));
+    let all = jobs(&pool, &id).await?;
+    assert_eq!(
+        all.last(),
+        Some(&("curate".to_owned(), "queued".to_owned()))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn reprocessing_without_a_cache_scrapes_again() -> Result<(), Failure> {
+    let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
+    let app = app(&pool).await?;
+    let id = made(&app, ("a", "k1")).await?;
+    failed(&pool, &id).await?;
+    let answered = act(&app, (&id, "reprocess"), "").await?;
+    assert_eq!(text(&answered, "step"), Some("scrape"));
+    let all = jobs(&pool, &id).await?;
+    assert_eq!(
+        all.last(),
+        Some(&("scrape".to_owned(), "queued".to_owned()))
+    );
+    let queued = act(&app, (&id, "reprocess"), "").await?;
+    assert_eq!(
+        queued.code(),
+        Some("invalid_transition"),
+        "a queued request cannot be reprocessed"
+    );
     Ok(())
 }

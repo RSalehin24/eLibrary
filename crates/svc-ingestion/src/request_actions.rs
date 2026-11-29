@@ -1,7 +1,9 @@
 //! The operator's actions on one request (`POST /requests/{id}/actions/{action}`): `cancel`,
-//! `retry` and `discard`. Each is one transaction: the state table decides (`requests::apply`),
+//! `retry`, `reprocess` and `discard`. Each is one transaction: the state table decides (`requests::apply`),
 //! and the jobs follow, so a request never says `queued` without a job to run or `cancelled`
-//! with a job still queued. `reprocess` needs curated versions and is not built.
+//! with a job still queued.
+
+use std::time::Duration;
 
 use platform_time::Instant;
 use sqlx::{PgConnection, PgPool, Row};
@@ -15,6 +17,7 @@ use crate::transition::Event;
 pub(crate) enum Action {
     Cancel,
     Retry,
+    Reprocess,
     Discard,
 }
 
@@ -23,6 +26,7 @@ impl Action {
         match text {
             "cancel" => Some(Self::Cancel),
             "retry" => Some(Self::Retry),
+            "reprocess" => Some(Self::Reprocess),
             "discard" => Some(Self::Discard),
             _ => None,
         }
@@ -32,6 +36,7 @@ impl Action {
         match self {
             Self::Cancel => Event::CancelRequested,
             Self::Retry => Event::Retry,
+            Self::Reprocess => Event::Reprocess,
             Self::Discard => Event::Discard,
         }
     }
@@ -131,6 +136,48 @@ async fn run_again(
     Ok(last.kind.as_str())
 }
 
+/// The scrape cache lives at most this long after a page was fetched (acquisition README).
+const CACHE_DAYS: i64 = 30;
+
+/// Where a reprocess starts: at `curate` while the scrape cache can still exist (its pages
+/// were fetched within 30 days), else with a new scrape.
+async fn reprocess_kind(
+    conn: &mut PgConnection,
+    (request, now): (Uuid, Instant),
+) -> Result<Kind, ActionError> {
+    let oldest = now.to_offset_date_time() - Duration::from_secs(CACHE_DAYS as u64 * 86_400);
+    let cached: bool = sqlx::query_scalar(
+        "select coalesce(min(fetched_at) > $2, false) from scrape_pages where request_id = $1",
+    )
+    .bind(request)
+    .bind(oldest)
+    .fetch_one(conn)
+    .await?;
+    Ok(if cached { Kind::Curate } else { Kind::Scrape })
+}
+
+/// Queues the job a reprocess starts with.
+async fn reprocess(
+    conn: &mut PgConnection,
+    (request, version): (Uuid, i64),
+    now: Instant,
+) -> Result<(), ActionError> {
+    let kind = reprocess_kind(conn, (request, now)).await?;
+    let last = last_job(conn, request).await?;
+    let new = NewJob {
+        id: Uuid::now_v7(),
+        kind,
+        request_id: Some(request),
+        priority: 0,
+        run_after: now,
+        max_attempts: last.max_attempts,
+        idempotency_key: format!("{}:{request}:reprocess:{version}", kind.as_str()),
+        cursor: serde_json::json!({}),
+    };
+    enqueue(conn, now, new).await?;
+    Ok(())
+}
+
 /// Applies `action` to the request and moves its jobs to match.
 ///
 /// # Errors
@@ -146,16 +193,18 @@ pub(crate) async fn act(
     let mut change = Change::new(revision, action.event(), Stamp { actor, now });
     // why: the step shown next is the job's kind; read it before the retry changes the request.
     let step = match action {
-        Action::Retry => Some(last_job(&mut tx, id).await?.kind.as_str()),
+        Action::Retry => Some(last_job(&mut tx, id).await?.kind),
+        Action::Reprocess => Some(reprocess_kind(&mut tx, (id, now)).await?),
         Action::Cancel | Action::Discard => None,
     };
-    change.step = step;
+    change.step = step.map(Kind::as_str);
     let moved = apply(&mut tx, &change).await?;
     match action {
         Action::Cancel => cancel_jobs(&mut tx, id, now).await?,
         Action::Retry => {
             run_again(&mut tx, (id, moved.state_version), now).await?;
         }
+        Action::Reprocess => reprocess(&mut tx, (id, moved.state_version), now).await?,
         Action::Discard => {}
     }
     tx.commit().await?;

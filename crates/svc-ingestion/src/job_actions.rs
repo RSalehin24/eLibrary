@@ -90,7 +90,7 @@ async fn shown_job(
         .bind(request)
         .fetch_one(pool)
         .await?,
-        Action::Cancel | Action::Discard => id,
+        Action::Cancel | Action::Discard | Action::Reprocess => id,
     };
     load_job(pool, target).await?.ok_or(Failure::Internal)
 }
