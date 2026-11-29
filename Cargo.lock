@@ -448,6 +448,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-builders"
+version = "0.1.0"
+dependencies = [
+ "contracts-ids",
+ "domain-document",
+ "domain-structure",
+ "domain-text",
+ "uuid",
+]
+
+[[package]]
 name = "domain-classify"
 version = "0.1.0"
 dependencies = [

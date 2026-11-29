@@ -1,0 +1,19 @@
+[package]
+name = "domain-builders"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts-ids = { path = "../contracts-ids" }
+domain-structure = { path = "../domain-structure" }
+domain-text = { path = "../domain-text" }
+
+[dev-dependencies]
+domain-document = { path = "../domain-document" }
+uuid = "1.29.3"

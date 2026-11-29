@@ -59,3 +59,8 @@ A `preview` HTML asset built from the allow-list: cover reference, metadata, sum
 ## Output and hand-off
 
 Written to `/data/ingestion/build/`, recorded in `build_artifacts` with `build_hash` (the catalog `Idempotency-Key`). Only the `publish` job sends it, and only when the state is `built`.
+
+## As built (`crates/domain-builders`, 2026-11-29)
+
+Pure crate. `nav_xhtml(&Navigation, &NavMeta)` writes the EPUB 3 navigation document (`epub:type="toc"` with the nested list of every entry of the navigation, hidden `landmarks` pointing at the first page) and `ncx(&Navigation, &NavMeta)` the NCX (nested `navPoint`s with the navigation's `playOrder`, `dtb:depth` the deepest entry); both are rendered from the same `Navigation` value, nested by the same rule (an entry never more than one level below the one before it), so they list the same pages in the same order. `page_href(section_id)` is `text/<section id>.xhtml`, a function of the id alone. All text and attribute values pass `escape` (XML 1.0 characters only). Not built: the title, cover, book information, dedication and contents pages, chapter files, the OPF, the stylesheet and font embedding, the ZIP writer and the audit. 5 tests (nav and NCX agree, nesting, escaping and well-formedness, determinism).
+
