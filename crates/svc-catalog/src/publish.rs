@@ -7,7 +7,7 @@ use domain_text::DisplayText;
 use platform_time::Instant;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::blobs::{BlobId, BlobStore};
@@ -165,9 +165,9 @@ async fn hold_off_sweep(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<(), PublishE
 /// The version row and everything that hangs off it, then the pointer switch.
 async fn write_version(tx: &mut Tx<'_>, draft: &Draft<'_>) -> Result<(), sqlx::Error> {
     insert_version(tx, draft).await?;
-    crate::metadata::apply_overrides(tx, (draft.call.book_id, draft.version_id)).await?;
     insert_assets(tx, draft).await?;
     insert_credits(tx, draft.version_id, &draft.call.intake.credits).await?;
+    crate::metadata::apply_overrides(tx, (draft.call.book_id, draft.version_id)).await?;
     insert_history(tx, draft).await?;
     switch_pointer(tx, draft).await?;
     // why: a book is searchable exactly when it is visible, so the row follows the pointer.
@@ -349,8 +349,8 @@ async fn insert_asset(
 
 /// Each name becomes an agent on publish, deduplicated by exact key; the sent name stays as
 /// `raw_name`. Ordinals count within a role in the order sent.
-async fn insert_credits(
-    tx: &mut Tx<'_>,
+pub(crate) async fn insert_credits(
+    tx: &mut PgConnection,
     version_id: Uuid,
     credits: &[Credit],
 ) -> Result<(), sqlx::Error> {
@@ -370,18 +370,18 @@ async fn insert_credits(
         .bind(credit.name.as_str())
         .bind(credit.role.as_str())
         .bind(i16::try_from(ordinal).unwrap_or(i16::MAX))
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     }
     Ok(())
 }
 
-async fn agent_for(tx: &mut Tx<'_>, credit: &Credit) -> Result<Uuid, sqlx::Error> {
+async fn agent_for(tx: &mut PgConnection, credit: &Credit) -> Result<Uuid, sqlx::Error> {
     let found: Option<Uuid> = sqlx::query_scalar(
         "select id from agents where exact_key = $1 and merged_into is null order by id limit 1",
     )
     .bind(credit.key.as_str())
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *tx)
     .await?;
     if let Some(id) = found {
         return Ok(id);
@@ -392,7 +392,7 @@ async fn agent_for(tx: &mut Tx<'_>, credit: &Credit) -> Result<Uuid, sqlx::Error
         .bind(credit.role.agent_kind())
         .bind(credit.name.as_str())
         .bind(credit.key.as_str())
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     Ok(id)
 }

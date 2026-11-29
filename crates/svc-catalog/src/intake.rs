@@ -39,11 +39,11 @@ pub(crate) struct PublishBody {
     preview_sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreditBody {
-    role: String,
-    name: String,
+pub(crate) struct CreditBody {
+    pub(crate) role: String,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,7 +245,7 @@ fn plain(raw: &str, max: usize, field: &'static str) -> Result<String, IntakeErr
         .ok_or(IntakeError::Invalid(field))
 }
 
-fn parse_credits(raw: &[CreditBody]) -> Result<Vec<Credit>, IntakeError> {
+pub(crate) fn parse_credits(raw: &[CreditBody]) -> Result<Vec<Credit>, IntakeError> {
     if raw.is_empty() || raw.len() > MAX_CREDITS {
         return Err(IntakeError::Invalid("credits"));
     }

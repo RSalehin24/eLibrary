@@ -553,3 +553,82 @@ async fn bad_merges_are_refused_and_change_nothing() -> Result<(), Failure> {
     );
     world.clean()
 }
+
+async fn contributors(app: &Router) -> Result<Vec<String>, Failure> {
+    let shown = call(app, ("GET", "/api/catalog/books/pather-panchali")).await?;
+    let list = shown.1.pointer("/contributors").and_then(Value::as_array);
+    let named = list.into_iter().flatten();
+    Ok(named
+        .filter_map(|c| Some(format!("{}:{}", at(c, "/role")?, at(c, "/name")?)))
+        .collect())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn credits_are_replaced_and_agents_found_or_created() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    let credits =
+        json!([{"role": "writer", "name": "নতুন লেখক"}, {"role": "translator", "name": "অনুবাদক"}]);
+    let (status, _) = patch(&world.app, (BOOK, r), &json!({ "credits": credits })).await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut now = contributors(&world.app).await?;
+    now.sort();
+    assert_eq!(now, ["translator:অনুবাদক", "writer:নতুন লেখক"]);
+    let history = call(
+        &world.app,
+        ("GET", &manage(&format!("/{BOOK}/metadata-history"))),
+    )
+    .await?;
+    assert!(history.1.pointer("/items/0/changes/credits").is_some());
+    let by_writer = call(&world.app, ("GET", "/api/catalog/browse/writers")).await?;
+    assert_eq!(at(&by_writer.1, "/items/0/name"), Some("নতুন লেখক"));
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_book_without_a_qualifying_credit_is_refused_and_unchanged() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    let only_illustrator = json!({ "credits": [{"role": "illustrator", "name": "চিত্রকর"}] });
+    let (status, body) = patch(&world.app, (BOOK, r), &only_illustrator).await?;
+    assert_eq!(
+        (status, at(&body, "/error/code")),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("no_credit"))
+    );
+    let bad = patch(&world.app, (BOOK, r), &json!({ "credits": [] })).await?;
+    assert_eq!(bad.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(revision(&world.app).await?, r);
+    assert_eq!(contributors(&world.app).await?.len(), 1);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn edited_credits_survive_a_new_version_and_are_flagged_stale() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    patch(
+        &world.app,
+        (BOOK, r),
+        &json!({"credits": [{"role": "editor", "name": "সম্পাদক"}]}),
+    )
+    .await?;
+    let mut second = common::staged_build(&world.app, BOOK, "build-2").await?;
+    let other = json!([{"role": "writer", "name": "অন্য লেখক"}]);
+    second
+        .as_object_mut()
+        .map(|m| m.insert("credits".to_owned(), other));
+    assert_eq!(
+        common::publish(&world.app, BOOK, &second).await?.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(contributors(&world.app).await?, ["editor:সম্পাদক"]);
+    let stale: bool =
+        sqlx::query_scalar("select stale from field_overrides where field = 'credits'")
+            .fetch_one(&world.pool)
+            .await?;
+    assert!(stale, "the import credited someone else");
+    world.clean()
+}

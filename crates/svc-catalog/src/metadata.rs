@@ -21,6 +21,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::blobs::BlobId;
+use crate::intake::{Credit, CreditBody, IntakeError, parse_credits};
 use crate::manage::operator;
 use crate::reply::{CatalogCode, Failure, private_json};
 use crate::search_index::reindex;
@@ -62,6 +63,7 @@ struct Patch {
     #[serde(default, deserialize_with = "nullable")]
     summary: Field,
     slug: Option<String>,
+    credits: Option<Vec<CreditBody>>,
 }
 
 /// A checked edit: each field is `None` (not touched) or its new value.
@@ -70,6 +72,7 @@ struct Edit {
     subtitle: Field,
     summary: Field,
     slug: Option<String>,
+    credits: Option<Vec<Credit>>,
 }
 
 fn text(value: &str, (field, most): (&'static str, usize)) -> Result<String, Failure> {
@@ -86,6 +89,17 @@ fn optional(value: Field, rule: (&'static str, usize)) -> Result<Field, Failure>
         Field::Set(raw) => Ok(Field::Set(text(&raw, rule)?)),
         other @ (Field::Keep | Field::Clear) => Ok(other),
     }
+}
+
+/// The checked credits of a patch: the intake rules, so `no_credit` guards the edit too.
+fn credits_of(raw: Option<Vec<CreditBody>>) -> Result<Option<Vec<Credit>>, Failure> {
+    raw.map(|list| {
+        parse_credits(&list).map_err(|error| match error {
+            IntakeError::NoCredit => Failure::Catalog(CatalogCode::NoCredit),
+            IntakeError::Invalid(field) => Failure::Invalid(field),
+        })
+    })
+    .transpose()
 }
 
 fn checked(patch: Patch) -> Result<Edit, Failure> {
@@ -107,8 +121,10 @@ fn checked(patch: Patch) -> Result<Edit, Failure> {
         subtitle: optional(patch.subtitle, ("subtitle", MAX_SHORT))?,
         summary: optional(patch.summary, ("summary", MAX_SUMMARY))?,
         slug,
+        credits: credits_of(patch.credits)?,
     };
     let touched = edit.title.is_some()
+        || edit.credits.is_some()
         || edit.subtitle != Field::Keep
         || edit.summary != Field::Keep
         || edit.slug.is_some();
@@ -132,6 +148,36 @@ struct Before {
     title: String,
     subtitle: Option<String>,
     summary: Option<String>,
+    credits: Value,
+}
+
+/// Credits as canonical JSON: roles in name order, names in their order within the role.
+fn canonical(pairs: &[(String, String)]) -> Value {
+    let mut by_role: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (role, name) in pairs {
+        by_role.entry(role).or_default().push(name);
+    }
+    let list: Vec<Value> = by_role
+        .into_iter()
+        .flat_map(|(role, names)| {
+            names
+                .into_iter()
+                .map(move |n| json!({"role": role, "name": n}))
+        })
+        .collect();
+    Value::Array(list)
+}
+
+async fn credit_json(conn: &mut PgConnection, version: Uuid) -> Result<Value, sqlx::Error> {
+    let pairs: Vec<(String, String)> = sqlx::query_as(
+        "select c.role, coalesce(a.display_name, c.raw_name) from credits c
+           left join agents a on a.id = c.agent_id where c.version_id = $1
+          order by c.role, c.ordinal",
+    )
+    .bind(version)
+    .fetch_all(conn)
+    .await?;
+    Ok(canonical(&pairs))
 }
 
 async fn load(conn: &mut PgConnection, book: Uuid) -> Result<Before, Failure> {
@@ -141,16 +187,18 @@ async fn load(conn: &mut PgConnection, book: Uuid) -> Result<Before, Failure> {
           where b.id = $1 and b.deleted_at is null for update of b",
     )
     .bind(book)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or(Failure::NotFound)?;
+    let version: Uuid = row.try_get("version")?;
     Ok(Before {
         revision: row.try_get("revision")?,
-        version: row.try_get("version")?,
+        version,
         slug: row.try_get("slug")?,
         title: row.try_get("title")?,
         subtitle: row.try_get("subtitle")?,
         summary: row.try_get("summary")?,
+        credits: credit_json(conn, version).await?,
     })
 }
 
@@ -184,12 +232,39 @@ fn changes(before: &Before, edit: &Edit) -> Changes {
             json!(before.slug),
             edit.slug.as_ref().map(|s| json!(s)),
         ),
+        (
+            "credits",
+            before.credits.clone(),
+            edit.credits.as_deref().map(credit_value),
+        ),
     ];
     let all = wanted
         .into_iter()
         .filter_map(|(field, old, new)| Some((field, (old, new?))))
         .filter(|(_, (old, new))| old != new);
     all.collect()
+}
+
+/// Replaces the version's credits with these (agents found by exact key or created).
+async fn replace_credits(
+    conn: &mut PgConnection,
+    version: Uuid,
+    credits: &[Credit],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("delete from credits where version_id = $1")
+        .bind(version)
+        .execute(&mut *conn)
+        .await?;
+    crate::publish::insert_credits(conn, version, credits).await
+}
+
+/// The canonical JSON of checked credits.
+fn credit_value(credits: &[Credit]) -> Value {
+    let pairs: Vec<(String, String)> = credits
+        .iter()
+        .map(|c| (c.role.as_str().to_owned(), c.name.as_str().to_owned()))
+        .collect();
+    canonical(&pairs)
 }
 
 fn new_value(all: &Changes, field: &str) -> Option<Value> {
@@ -321,6 +396,27 @@ async fn write_history(
     .map(drop)
 }
 
+/// The changed fields in their tables: version row, credits, slug and the overrides.
+async fn write_all(
+    conn: &mut PgConnection,
+    (book, user, at): (Uuid, Uuid, sqlx::types::time::OffsetDateTime),
+    (before, all, edit): (&Before, &Changes, &Edit),
+) -> Result<(), Failure> {
+    write_version(&mut *conn, (before, all)).await?;
+    if let Some(credits) = edit
+        .credits
+        .as_deref()
+        .filter(|_| all.contains_key("credits"))
+    {
+        replace_credits(&mut *conn, before.version, credits).await?;
+    }
+    if let Some((_, Value::String(slug))) = all.get("slug") {
+        write_slug(&mut *conn, book, (slug, at)).await?;
+    }
+    write_overrides(conn, (book, user), (all, at)).await?;
+    Ok(())
+}
+
 async fn apply(
     pool: &PgPool,
     (book, user, expected): (Uuid, Uuid, i64),
@@ -336,11 +432,7 @@ async fn apply(
         return Ok(());
     }
     let at = now.to_offset_date_time();
-    write_version(&mut tx, (&before, &all)).await?;
-    if let Some((_, Value::String(slug))) = all.get("slug") {
-        write_slug(&mut tx, book, (slug, at)).await?;
-    }
-    write_overrides(&mut tx, (book, user), (&all, at)).await?;
+    write_all(&mut tx, (book, user, at), (&before, &all, edit)).await?;
     write_history(&mut tx, (book, &before), (&all, user, at)).await?;
     sqlx::query("update books set revision = revision + 1, updated_at = $2 where id = $1")
         .bind(book)
@@ -436,13 +528,36 @@ pub(crate) async fn apply_overrides(
         return Ok(());
     }
     let source = imported_values(conn, version).await?;
-    for (field, value, hash) in &overrides {
+    for (_, value, hash) in overrides.iter().filter(|(f, _, _)| f == "credits") {
+        let imported = credit_json(conn, version).await?;
+        let stale = BlobId::of(imported.to_string().as_bytes()).as_str() != hash;
+        keep_credits(conn, (book, version), (value, stale)).await?;
+    }
+    for (field, value, hash) in overrides.iter().filter(|(f, _, _)| f != "credits") {
         let imported = source.get(field.as_str()).map_or(Value::Null, Clone::clone);
         let stale = BlobId::of(imported.to_string().as_bytes()).as_str() != hash;
         let all = BTreeMap::from([(static_field(field), (imported, value.clone()))]);
         keep_edit(conn, (book, version), (&all, field, stale)).await?;
     }
     Ok(())
+}
+
+/// Writes the edited credits over the imported ones and sets the override's stale flag.
+async fn keep_credits(
+    conn: &mut PgConnection,
+    (book, version): (Uuid, Uuid),
+    (value, stale): (&Value, bool),
+) -> Result<(), sqlx::Error> {
+    let bodies: Vec<CreditBody> = serde_json::from_value(value.clone()).unwrap_or_default();
+    if let Ok(credits) = parse_credits(&bodies) {
+        replace_credits(conn, version, &credits).await?;
+    }
+    sqlx::query("update field_overrides set stale = $2 where book_id = $1 and field = 'credits'")
+        .bind(book)
+        .bind(stale)
+        .execute(conn)
+        .await
+        .map(drop)
 }
 
 /// The text fields the import just wrote, by name.
@@ -480,6 +595,7 @@ async fn keep_edit(
         title: String::new(),
         subtitle: None,
         summary: None,
+        credits: Value::Null,
     };
     write_version(&mut *conn, (&before, all)).await?;
     sqlx::query("update field_overrides set stale = $3 where book_id = $1 and field = $2")
