@@ -64,13 +64,13 @@ fn keys(text: &str) -> (String, String) {
 
 const INSERT: &str = "insert into search_docs
     (book_id, version_id, doc, loose_doc, title_exact_key, title_sort, language, published_at,
-     normalizer_version, writers, translators, editors, publishers, series_ids, category_ids)
+     normalizer_version, writers, translators, editors, publishers, series_ids, category_ids, compilers)
  values ($1, $2,
     setweight(to_tsvector('simple', $3), 'A') || setweight(to_tsvector('simple', $4), 'A')
       || setweight(to_tsvector('simple', $5), 'B') || setweight(to_tsvector('simple', $6), 'D'),
     setweight(to_tsvector('simple', $7), 'A') || setweight(to_tsvector('simple', $8), 'A')
       || setweight(to_tsvector('simple', $9), 'B') || setweight(to_tsvector('simple', $10), 'D'),
-    $3, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)";
+    $3, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)";
 
 /// The ids a filter can match, by facet.
 #[derive(Default)]
@@ -78,6 +78,7 @@ struct Facets {
     writers: Vec<Uuid>,
     translators: Vec<Uuid>,
     editors: Vec<Uuid>,
+    compilers: Vec<Uuid>,
     publishers: Vec<Uuid>,
     series: Vec<Uuid>,
     categories: Vec<Uuid>,
@@ -116,6 +117,7 @@ async fn facets_of(conn: &mut PgConnection, source: &Source) -> Result<Facets, s
         writers: with_role(&credits, "writer"),
         translators: with_role(&credits, "translator"),
         editors: with_role(&credits, "editor"),
+        compilers: with_role(&credits, "compiler"),
         publishers: source
             .publisher
             .into_iter()
@@ -177,6 +179,7 @@ async fn insert(
         .bind(&facets.publishers)
         .bind(&facets.series)
         .bind(&facets.categories)
+        .bind(&facets.compilers)
         .execute(conn)
         .await?;
     Ok(())

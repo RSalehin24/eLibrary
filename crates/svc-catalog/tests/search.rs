@@ -305,3 +305,71 @@ async fn recent_with_a_query_orders_by_publication_and_cursors_do_not_cross_sort
     assert_eq!(slugs(&right.1), ["pather-panchali"]);
     Ok(())
 }
+
+fn names(page: &Value) -> Vec<(String, i64)> {
+    let items = page.get("items").and_then(Value::as_array);
+    let all = items.into_iter().flatten();
+    all.filter_map(|i| {
+        let name = i.get("name").and_then(Value::as_str)?;
+        Some((name.to_owned(), i.get("count").and_then(Value::as_i64)?))
+    })
+    .collect()
+}
+
+async fn browse(app: &Router, path: &str) -> Result<(StatusCode, Value), Failure> {
+    let request = Request::builder()
+        .uri(format!("/api/catalog/browse/{path}"))
+        .body(Body::empty())?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    ))
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn the_facet_index_counts_visible_books_and_pages_by_keyset() -> Result<(), Failure> {
+    let (app, _pool) = app().await?;
+    two_books(&app).await?;
+    let all = browse(&app, "writers").await?;
+    assert_eq!(all.0, StatusCode::OK);
+    let counts = names(&all.1);
+    assert_eq!(counts.len(), 2);
+    assert!(counts.iter().all(|(_, count)| *count == 1));
+    let first = browse(&app, "writers?limit=1").await?;
+    let next = first.1.get("next").and_then(Value::as_str).ok_or("next")?;
+    let second = browse(&app, &format!("writers?limit=1&after={next}")).await?;
+    assert_eq!(names(&second.1).len(), 1);
+    assert_ne!(names(&first.1), names(&second.1));
+    assert_eq!(second.1.get("next"), Some(&Value::Null));
+    assert_eq!(names(&browse(&app, "translators").await?.1).len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn the_books_of_one_value_equal_the_filtered_list_and_unknowns_are_404() -> Result<(), Failure>
+{
+    let (app, pool) = app().await?;
+    two_books(&app).await?;
+    let writer = writer_id(&pool, "অন্য লেখক").await?;
+    let books = browse(&app, &format!("writers/{writer}")).await?;
+    assert_eq!(books.0, StatusCode::OK);
+    assert_eq!(slugs(&books.1), ["other"]);
+    assert_eq!(
+        slugs(&get(&app, &format!("writer={writer}")).await?.1),
+        ["other"]
+    );
+    let unknown_facet = browse(&app, "readers").await?;
+    assert_eq!(unknown_facet.0, StatusCode::NOT_FOUND);
+    let unknown_id = browse(&app, "writers/00000000-0000-7000-8000-000000000999").await?;
+    assert_eq!(unknown_id.0, StatusCode::NOT_FOUND);
+    let bad_id = browse(&app, "writers/x").await?;
+    assert_eq!(bad_id.0, StatusCode::NOT_FOUND);
+    let bad = browse(&app, "writers?sort=title").await?;
+    assert_eq!(bad.0, StatusCode::UNPROCESSABLE_ENTITY);
+    Ok(())
+}

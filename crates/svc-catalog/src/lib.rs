@@ -5,6 +5,7 @@
 //! jobs.
 
 mod blobs;
+mod browse;
 pub mod cover;
 mod downloads;
 pub mod epub;

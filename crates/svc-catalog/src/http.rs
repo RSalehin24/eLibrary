@@ -13,6 +13,7 @@ use platform_time::SystemClock;
 use sqlx::PgPool;
 
 use crate::blobs::BlobStore;
+use crate::browse;
 use crate::facets::Filters;
 use crate::identity_link::IdentityLink;
 pub use crate::internal::Internal;
@@ -23,13 +24,13 @@ pub use crate::signed_in::SignedIn;
 use crate::slug::SlugParam;
 use crate::store::{self, Cursor, Lookup};
 
-const DEFAULT_LIMIT: i64 = 24;
+pub(crate) const DEFAULT_LIMIT: i64 = 24;
 const MAX_LIMIT: i64 = 100;
 const UNSUPPORTED: [&str; 1] = ["snapshot"];
 
 #[derive(Clone)]
-struct AppState {
-    pool: PgPool,
+pub(crate) struct AppState {
+    pub(crate) pool: PgPool,
     blobs: BlobStore,
 }
 
@@ -77,6 +78,8 @@ pub fn internal_routes_with(internal: Internal) -> Router {
 pub fn routes_with(pool: PgPool, blobs: BlobStore) -> Router {
     Router::new()
         .route("/api/catalog/books", get(list_route))
+        .route("/api/catalog/browse/{facet}", get(browse::index_route))
+        .route("/api/catalog/browse/{facet}/{id}", get(browse::books_route))
         .route("/api/catalog/books/{slug}", get(detail_route))
         .route("/api/catalog/books/{slug}/cover", get(cover_route))
         .with_state(AppState { pool, blobs })
@@ -191,7 +194,7 @@ fn ordered(text: Option<&str>, sort: Sort, after: Option<&str>) -> Result<Plan, 
     Ok(Plan::Ordered(query, sort, cursor))
 }
 
-fn parse_limit(value: &str) -> Result<i64, Failure> {
+pub(crate) fn parse_limit(value: &str) -> Result<i64, Failure> {
     match value.parse::<i64>() {
         Ok(limit) if (1..=MAX_LIMIT).contains(&limit) => Ok(limit),
         Ok(_) | Err(_) => Err(Failure::Invalid("limit")),
@@ -202,7 +205,25 @@ async fn list_route(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Response, Failure> {
-    let (query, plan) = parse_list(raw.as_deref())?;
+    respond(&state, raw.as_deref(), None).await
+}
+
+/// The list answer for a raw query string, with one more facet value when the caller is a
+/// facet page (`/browse/{facet}/{id}`).
+pub(crate) async fn respond(
+    state: &AppState,
+    raw: Option<&str>,
+    extra: Option<(&'static str, uuid::Uuid)>,
+) -> Result<Response, Failure> {
+    let (mut query, plan) = parse_list(raw)?;
+    if let Some((name, id)) = extra {
+        let value = id.to_string();
+        query.filters.add(name, &value).map_err(Failure::Invalid)?;
+    }
+    page_of(state, &query, plan).await
+}
+
+async fn page_of(state: &AppState, query: &ListQuery, plan: Plan) -> Result<Response, Failure> {
     match plan {
         Plan::Recent(after) => {
             let page = store::list(&state.pool, (after, &query.filters), query.limit).await?;

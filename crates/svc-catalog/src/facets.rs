@@ -1,5 +1,5 @@
 //! Facet filters of the public list (catalog search design, "Normalization and query" 5):
-//! `writer`, `translator`, `editor`, `publisher`, `series`, `category` (ids) and `language`
+//! `writer`, `translator`, `editor`, `compiler`, `publisher`, `series`, `category` (ids) and `language`
 //! (`bn` or `en`). Values of one facet are alternatives (OR, the parameter repeats); different
 //! facets all must hold (AND). A filter is an overlap with the arrays of `search_docs`.
 
@@ -17,6 +17,7 @@ pub(crate) struct Filters {
     pub(crate) writers: Vec<Uuid>,
     pub(crate) translators: Vec<Uuid>,
     pub(crate) editors: Vec<Uuid>,
+    pub(crate) compilers: Vec<Uuid>,
     pub(crate) publishers: Vec<Uuid>,
     pub(crate) series: Vec<Uuid>,
     pub(crate) categories: Vec<Uuid>,
@@ -47,7 +48,7 @@ fn push_language(list: &mut Vec<String>, value: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// Binds the seven facet arrays, in the order the predicate numbers them.
+/// Binds the eight id arrays and the languages, in the order the predicate numbers them.
 pub(crate) fn bind<'q>(
     query: Query<'q, Postgres, PgArguments>,
     filters: &'q Filters,
@@ -56,6 +57,7 @@ pub(crate) fn bind<'q>(
         .bind(&filters.writers)
         .bind(&filters.translators)
         .bind(&filters.editors)
+        .bind(&filters.compilers)
         .bind(&filters.publishers)
         .bind(&filters.series)
         .bind(&filters.categories)
@@ -84,7 +86,14 @@ impl Filters {
     pub(crate) fn is_facet(name: &str) -> bool {
         matches!(
             name,
-            "writer" | "translator" | "editor" | "publisher" | "series" | "category" | "language"
+            "writer"
+                | "translator"
+                | "editor"
+                | "compiler"
+                | "publisher"
+                | "series"
+                | "category"
+                | "language"
         )
     }
 
@@ -94,6 +103,7 @@ impl Filters {
             "writer" => push_id(&mut self.writers, ("writer", value)),
             "translator" => push_id(&mut self.translators, ("translator", value)),
             "editor" => push_id(&mut self.editors, ("editor", value)),
+            "compiler" => push_id(&mut self.compilers, ("compiler", value)),
             "publisher" => push_id(&mut self.publishers, ("publisher", value)),
             "series" => push_id(&mut self.series, ("series", value)),
             "category" => push_id(&mut self.categories, ("category", value)),
@@ -104,13 +114,14 @@ impl Filters {
 }
 
 /// The predicate over a `search_docs` row `d`: each facet is either unset (`'{}'`) or overlaps.
-/// The parameters are the seven arrays in the order of [`Filters`], starting at `$first`.
+/// The parameters are the eight id arrays and the languages in the order of [`Filters`], starting at `$first`.
 #[must_use]
 pub(crate) fn predicate(first: usize) -> String {
     let columns = [
         ("writers", "uuid"),
         ("translators", "uuid"),
         ("editors", "uuid"),
+        ("compilers", "uuid"),
         ("publishers", "uuid"),
         ("series_ids", "uuid"),
         ("category_ids", "uuid"),
@@ -174,8 +185,8 @@ mod tests {
         let text = predicate(4);
         assert!(
             text.contains("$4::uuid[]")
-                && text.contains("$9::uuid[]")
-                && text.contains("$10::text[]")
+                && text.contains("$10::uuid[]")
+                && text.contains("$11::text[]")
         );
         assert!(Filters::is_facet("category") && !Filters::is_facet("q"));
     }
