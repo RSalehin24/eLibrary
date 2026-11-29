@@ -321,8 +321,13 @@ services:
       ELIBRARY_DATABASE_NAME: ingestion
       ELIBRARY_DATABASE_USER: ingestion
       ELIBRARY_DATABASE_PASSWORD_FILE: /run/secrets/ingestion_db_password
+      ELIBRARY_SERVICE_CALLERS: gateway:1:/run/secrets/service_token_key_gateway
+      ELIBRARY_SERVICE_TOKEN_KEY_FILE: /run/secrets/service_token_key_ingestion
+      ELIBRARY_UPSTREAM_IDENTITY: http://identity:8080
     secrets:
       - ingestion_db_password
+      - service_token_key_gateway
+      - service_token_key_ingestion
     depends_on:
       ingestion-migrate:
         condition: service_completed_successfully

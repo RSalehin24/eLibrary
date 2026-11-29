@@ -2272,6 +2272,7 @@ name = "svc-ingestion"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "contracts-http",
  "contracts-ids",
  "domain-classify",
  "domain-compose",
@@ -2283,16 +2284,20 @@ dependencies = [
  "domain-text",
  "platform-config",
  "platform-http",
+ "platform-internal-http",
  "platform-obs",
  "platform-random",
+ "platform-service-token",
  "platform-startup",
  "platform-testkit",
  "platform-time",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "thiserror",
  "tokio",
+ "tower",
  "tracing",
  "uuid",
 ]
