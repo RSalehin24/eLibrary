@@ -4,8 +4,12 @@
 //! (INV-ING-015).
 
 mod nav;
+mod opf;
 mod package;
 mod xml;
 
 pub use nav::{NavMeta, nav_xhtml, ncx, page_href};
+pub use opf::{
+    Contributor, ManifestItem, OpfError, OpfMeta, Role, Series, container_xml, identifier, opf,
+};
 pub use package::{MAX_FILES, PackageError, PackageFile, write_package};
