@@ -353,3 +353,84 @@ async fn burst(app: &Router, address: &str, count: usize) -> Result<Response, Fa
     }
     Ok(last)
 }
+
+fn epub_part(_path: &str) -> Response {
+    let body = vec![7_u8; 3 * 1024 * 1024];
+    (
+        StatusCode::PARTIAL_CONTENT,
+        [
+            ("content-type", "application/epub+zip"),
+            ("content-range", "bytes 0-3145727/9999999"),
+            ("accept-ranges", "bytes"),
+            ("cache-control", "private, no-store"),
+            (
+                "content-disposition",
+                "attachment; filename=\"a-book.epub\"",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn kept(response: &Response, name: &str) -> Option<String> {
+    let value = response.headers().get(name)?;
+    value.to_str().ok().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn an_epub_download_passes_range_in_and_the_file_headers_and_body_out() -> Result<(), Failure>
+{
+    let (identity, _) = start(allow).await?;
+    let (catalog, cat_seen) = start(epub_part).await?;
+    let app = app(&identity, &catalog)?;
+    let call = request("GET", "/api/catalog/books/a-book/files/epub")
+        .header("cookie", "__Host-session=tok")
+        .header("range", "bytes=0-3145727");
+    let response = send(&app, call).await?;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    let wanted = [
+        ("content-range", "bytes 0-3145727/9999999"),
+        ("cache-control", "private, no-store"),
+        (
+            "content-disposition",
+            "attachment; filename=\"a-book.epub\"",
+        ),
+        ("x-content-type-options", "nosniff"),
+    ];
+    let got = wanted.map(|(name, _)| kept(&response, name));
+    assert_eq!(got, wanted.map(|(_, value)| Some(value.to_owned())));
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024).await?;
+    assert_eq!(bytes.len(), 3 * 1024 * 1024);
+    let seen = first(&cat_seen).ok_or("catalog saw nothing")?;
+    assert_eq!(header(&seen, "range"), "bytes=0-3145727");
+    assert!(header(&seen, "authorization").starts_with("Service "));
+    assert_eq!(header(&seen, "cookie"), "");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_kindle_send_passes_its_idempotency_key_and_the_202_answer() -> Result<(), Failure> {
+    let (identity, _) = start(allow).await?;
+    let accepted = |_: &str| json_response(StatusCode::ACCEPTED, r#"{"request_id":"r-1"}"#);
+    let (catalog, cat_seen) = start(accepted).await?;
+    let app = app(&identity, &catalog)?;
+    let call = request("POST", "/api/catalog/books/a-book/kindle")
+        .header("cookie", "__Host-session=tok")
+        .header("origin", ORIGIN)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "key-0001");
+    let response = app
+        .clone()
+        .oneshot(call.body(Body::from(r#"{"address_index":0}"#))?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await?;
+    assert_eq!(&bytes[..], br#"{"request_id":"r-1"}"#);
+    let seen = first(&cat_seen).ok_or("catalog saw nothing")?;
+    assert_eq!(seen.method, Method::POST);
+    assert_eq!(seen.path, "/api/catalog/books/a-book/kindle");
+    assert_eq!(header(&seen, "idempotency-key"), "key-0001");
+    assert_eq!(header(&seen, "x-user-id"), "u-1");
+    Ok(())
+}
