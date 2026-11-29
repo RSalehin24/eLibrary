@@ -39,6 +39,7 @@ mod shelf;
 mod signed_in;
 mod slug;
 mod store;
+mod taxonomy;
 
 pub use blobs::{BlobId, BlobStore, Integrity};
 pub use identity_link::IdentityLink;

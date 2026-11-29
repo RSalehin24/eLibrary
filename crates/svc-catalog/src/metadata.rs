@@ -27,6 +27,7 @@ use crate::reply::{CatalogCode, Failure, private_json};
 use crate::search_index::reindex;
 use crate::signed_in::SignedIn;
 use crate::slug::SlugParam;
+use crate::taxonomy::{self, SeriesBody};
 
 const IF_MATCH: HeaderName = HeaderName::from_static("if-match");
 const MAX_BODY: usize = 32 * 1024;
@@ -64,6 +65,10 @@ struct Patch {
     summary: Field,
     slug: Option<String>,
     credits: Option<Vec<CreditBody>>,
+    series: Option<Vec<SeriesBody>>,
+    categories: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    publisher: Field,
 }
 
 /// A checked edit: each field is `None` (not touched) or its new value.
@@ -73,6 +78,9 @@ struct Edit {
     summary: Field,
     slug: Option<String>,
     credits: Option<Vec<Credit>>,
+    series: Option<Value>,
+    categories: Option<Value>,
+    publisher: Field,
 }
 
 fn text(value: &str, (field, most): (&'static str, usize)) -> Result<String, Failure> {
@@ -102,17 +110,27 @@ fn credits_of(raw: Option<Vec<CreditBody>>) -> Result<Option<Vec<Credit>>, Failu
     .transpose()
 }
 
+fn publisher_of(value: Field) -> Result<Field, Failure> {
+    match value {
+        Field::Set(raw) => Ok(Field::Set(taxonomy::publisher_of(&raw)?)),
+        other @ (Field::Keep | Field::Clear) => Ok(other),
+    }
+}
+
+/// The slug of a patch, checked.
+fn slug_of(raw: Option<String>) -> Result<Option<String>, Failure> {
+    raw.map(|raw| {
+        let fine = raw.chars().count() <= MAX_SLUG;
+        SlugParam::parse(&raw)
+            .filter(|_| fine)
+            .map(|s| s.as_str().to_owned())
+            .ok_or(Failure::Invalid("slug"))
+    })
+    .transpose()
+}
+
 fn checked(patch: Patch) -> Result<Edit, Failure> {
-    let slug = patch
-        .slug
-        .map(|raw| {
-            let fine = raw.chars().count() <= MAX_SLUG;
-            SlugParam::parse(&raw)
-                .filter(|_| fine)
-                .map(|s| s.as_str().to_owned())
-                .ok_or(Failure::Invalid("slug"))
-        })
-        .transpose()?;
+    let slug = slug_of(patch.slug)?;
     let edit = Edit {
         title: patch
             .title
@@ -122,9 +140,18 @@ fn checked(patch: Patch) -> Result<Edit, Failure> {
         summary: optional(patch.summary, ("summary", MAX_SUMMARY))?,
         slug,
         credits: credits_of(patch.credits)?,
+        series: patch.series.map(taxonomy::series_of).transpose()?,
+        categories: patch
+            .categories
+            .map(|c| taxonomy::categories_of(&c))
+            .transpose()?,
+        publisher: publisher_of(patch.publisher)?,
     };
     let touched = edit.title.is_some()
         || edit.credits.is_some()
+        || edit.series.is_some()
+        || edit.categories.is_some()
+        || edit.publisher != Field::Keep
         || edit.subtitle != Field::Keep
         || edit.summary != Field::Keep
         || edit.slug.is_some();
@@ -149,6 +176,9 @@ struct Before {
     subtitle: Option<String>,
     summary: Option<String>,
     credits: Value,
+    series: Value,
+    categories: Value,
+    publisher: Value,
 }
 
 /// Credits as canonical JSON: roles in name order, names in their order within the role.
@@ -191,6 +221,7 @@ async fn load(conn: &mut PgConnection, book: Uuid) -> Result<Before, Failure> {
     .await?
     .ok_or(Failure::NotFound)?;
     let version: Uuid = row.try_get("version")?;
+    let [series, categories, publisher] = taxonomy::current(conn, version).await?;
     Ok(Before {
         revision: row.try_get("revision")?,
         version,
@@ -199,6 +230,9 @@ async fn load(conn: &mut PgConnection, book: Uuid) -> Result<Before, Failure> {
         subtitle: row.try_get("subtitle")?,
         summary: row.try_get("summary")?,
         credits: credit_json(conn, version).await?,
+        series,
+        categories,
+        publisher,
     })
 }
 
@@ -242,7 +276,7 @@ fn changes(before: &Before, edit: &Edit) -> Changes {
         .into_iter()
         .filter_map(|(field, old, new)| Some((field, (old, new?))))
         .filter(|(_, (old, new))| old != new);
-    all.collect()
+    all.chain(taxonomy_changes(before, edit)).collect()
 }
 
 /// Replaces the version's credits with these (agents found by exact key or created).
@@ -265,6 +299,28 @@ fn credit_value(credits: &[Credit]) -> Value {
         .map(|c| (c.role.as_str().to_owned(), c.name.as_str().to_owned()))
         .collect();
     canonical(&pairs)
+}
+
+/// The series, categories and publisher entries of [`changes`].
+fn taxonomy_changes(before: &Before, edit: &Edit) -> Changes {
+    let wanted = [
+        ("series", before.series.clone(), edit.series.clone()),
+        (
+            "categories",
+            before.categories.clone(),
+            edit.categories.clone(),
+        ),
+        (
+            "publisher",
+            before.publisher.clone(),
+            set_value(&edit.publisher),
+        ),
+    ];
+    let all = wanted
+        .into_iter()
+        .filter_map(|(field, old, new)| Some((field, (old, new?))))
+        .filter(|(_, (old, new))| old != new);
+    all.collect()
 }
 
 fn new_value(all: &Changes, field: &str) -> Option<Value> {
@@ -396,6 +452,36 @@ async fn write_history(
     .map(drop)
 }
 
+/// Writes the series, categories and publisher the edit changed; a series number another
+/// volume of that series already has is a `409 conflict`.
+async fn write_taxonomy(
+    conn: &mut PgConnection,
+    version: Uuid,
+    all: &Changes,
+) -> Result<(), Failure> {
+    let changed = ["series", "categories", "publisher"]
+        .into_iter()
+        .filter_map(|field| all.get(field).map(|(_, new)| (field, new)));
+    for (field, new) in changed {
+        taxonomy::write(&mut *conn, version, (field, new))
+            .await
+            .map_err(unique_conflict)?;
+    }
+    Ok(())
+}
+
+/// A unique-key violation (a series number already taken) is a conflict; anything else a fault.
+fn unique_conflict(error: sqlx::Error) -> Failure {
+    let code = error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
+    if code.as_deref() == Some("23505") {
+        Failure::Conflict
+    } else {
+        Failure::from(error)
+    }
+}
+
 /// The changed fields in their tables: version row, credits, slug and the overrides.
 async fn write_all(
     conn: &mut PgConnection,
@@ -413,6 +499,7 @@ async fn write_all(
     if let Some((_, Value::String(slug))) = all.get("slug") {
         write_slug(&mut *conn, book, (slug, at)).await?;
     }
+    write_taxonomy(&mut *conn, before.version, all).await?;
     write_overrides(conn, (book, user), (all, at)).await?;
     Ok(())
 }
@@ -533,11 +620,47 @@ pub(crate) async fn apply_overrides(
         let stale = BlobId::of(imported.to_string().as_bytes()).as_str() != hash;
         keep_credits(conn, (book, version), (value, stale)).await?;
     }
-    for (field, value, hash) in overrides.iter().filter(|(f, _, _)| f != "credits") {
+    carry_taxonomy(conn, (book, version), &overrides).await?;
+    for (field, value, hash) in overrides
+        .iter()
+        .filter(|(f, _, _)| source.contains_key(f.as_str()))
+    {
         let imported = source.get(field.as_str()).map_or(Value::Null, Clone::clone);
         let stale = BlobId::of(imported.to_string().as_bytes()).as_str() != hash;
         let all = BTreeMap::from([(static_field(field), (imported, value.clone()))]);
         keep_edit(conn, (book, version), (&all, field, stale)).await?;
+    }
+    Ok(())
+}
+
+/// Carries the edited series, categories and publisher to the new version.
+async fn carry_taxonomy(
+    conn: &mut PgConnection,
+    (book, version): (Uuid, Uuid),
+    overrides: &[(String, Value, String)],
+) -> Result<(), sqlx::Error> {
+    let [series, categories, publisher] = taxonomy::current(conn, version).await?;
+    let imported = [
+        ("series", series),
+        ("categories", categories),
+        ("publisher", publisher),
+    ];
+    let carried = overrides
+        .iter()
+        .filter(|(f, _, _)| imported.iter().any(|(name, _)| name == f));
+    for (field, value, hash) in carried {
+        let source = imported
+            .iter()
+            .find(|(name, _)| name == field)
+            .map(|(_, v)| v);
+        let stale = source.is_none_or(|v| BlobId::of(v.to_string().as_bytes()).as_str() != hash);
+        taxonomy::write(&mut *conn, version, (field, value)).await?;
+        sqlx::query("update field_overrides set stale = $3 where book_id = $1 and field = $2")
+            .bind(book)
+            .bind(field)
+            .bind(stale)
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(())
 }
@@ -596,6 +719,9 @@ async fn keep_edit(
         subtitle: None,
         summary: None,
         credits: Value::Null,
+        series: Value::Null,
+        categories: Value::Null,
+        publisher: Value::Null,
     };
     write_version(&mut *conn, (&before, all)).await?;
     sqlx::query("update field_overrides set stale = $3 where book_id = $1 and field = $2")

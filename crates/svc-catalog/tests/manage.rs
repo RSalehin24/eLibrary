@@ -632,3 +632,103 @@ async fn edited_credits_survive_a_new_version_and_are_flagged_stale() -> Result<
     assert!(stale, "the import credited someone else");
     world.clean()
 }
+
+async fn facet_names(app: &Router, path: &str) -> Result<Vec<String>, Failure> {
+    let answer = call(app, ("GET", &format!("/api/catalog/browse/{path}"))).await?;
+    let items = answer.1.pointer("/items").and_then(Value::as_array);
+    let all = items.into_iter().flatten();
+    Ok(all
+        .filter_map(|i| at(i, "/name").map(str::to_owned))
+        .collect())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn series_categories_and_publisher_are_set_and_show_in_the_browse_index()
+-> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    let body = json!({
+        "series": [{"name": "অপু ত্রয়ী", "ordinal": "1"}],
+        "categories": ["উপন্যাস", "ক্লাসিক"],
+        "publisher": "মিত্র ও ঘোষ"
+    });
+    let (status, shown) = patch(&world.app, (BOOK, r), &body).await?;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(facet_names(&world.app, "series").await?, ["অপু ত্রয়ী"]);
+    assert_eq!(facet_names(&world.app, "categories").await?.len(), 2);
+    assert_eq!(facet_names(&world.app, "publishers").await?, ["মিত্র ও ঘোষ"]);
+    let public = call(&world.app, ("GET", "/api/catalog/books/pather-panchali")).await?;
+    assert_eq!(at(&public.1, "/publisher"), Some("মিত্র ও ঘোষ"));
+    assert_eq!(at(&public.1, "/series/0/ordinal"), Some("1"));
+    let (cleared, _) = patch(
+        &world.app,
+        (BOOK, r + 1),
+        &json!({"publisher": null, "categories": []}),
+    )
+    .await?;
+    assert_eq!(cleared, StatusCode::OK);
+    assert_eq!(facet_names(&world.app, "publishers").await?.len(), 0);
+    assert_eq!(facet_names(&world.app, "categories").await?.len(), 0);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_series_number_two_books_share_is_a_conflict_and_bad_values_are_refused()
+-> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    second_book(&world.app).await?;
+    let r = revision(&world.app).await?;
+    patch(
+        &world.app,
+        (BOOK, r),
+        &json!({"series": [{"name": "ক", "ordinal": "1"}]}),
+    )
+    .await?;
+    let other = call(&world.app, ("GET", &manage(&format!("/{OTHER_BOOK}")))).await?;
+    let r2 = number(&other.1, "/revision").ok_or("revision")?;
+    let taken = patch(
+        &world.app,
+        (OTHER_BOOK, r2),
+        &json!({"series": [{"name": "ক", "ordinal": "1.0"}]}),
+    )
+    .await?;
+    assert_eq!(taken.0, StatusCode::CONFLICT);
+    let bad = [
+        json!({"series": [{"name": "ক", "ordinal": "x"}]}),
+        json!({"series": [{"name": "ক"}, {"name": "ক"}]}),
+        json!({"categories": ["ক", "ক"]}),
+        json!({"publisher": ""}),
+    ];
+    assert!(all_refused(&world.app, r + 1, &bad).await?);
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn taxonomy_edits_follow_the_book_to_a_new_version() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let r = revision(&world.app).await?;
+    patch(
+        &world.app,
+        (BOOK, r),
+        &json!({"categories": ["ক্লাসিক"], "publisher": "প্রকাশক"}),
+    )
+    .await?;
+    let second = common::staged_build(&world.app, BOOK, "build-2").await?;
+    assert_eq!(
+        common::publish(&world.app, BOOK, &second).await?.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(facet_names(&world.app, "categories").await?, ["ক্লাসিক"]);
+    assert_eq!(facet_names(&world.app, "publishers").await?, ["প্রকাশক"]);
+    let stale: i64 = sqlx::query_scalar("select count(*) from field_overrides where stale")
+        .fetch_one(&world.pool)
+        .await?;
+    assert_eq!(
+        stale, 0,
+        "the import said nothing about them, so nothing changed under the edit"
+    );
+    world.clean()
+}
