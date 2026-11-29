@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use platform_service_token::{Verifier, bearer_token};
 use platform_time::Clock;
 use serde::Serialize;
@@ -17,6 +17,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::identity_link::{Decision, IdentityLink, PeerDown};
+use crate::package_store::PackageStore;
+use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
 
 const GATEWAY: &str = "gateway";
@@ -28,6 +30,7 @@ const LONGEST_SLUG: usize = 200;
 /// and the link to identity.
 pub struct SignedIn {
     pub pool: PgPool,
+    pub packages: PackageStore,
     pub verifier: Verifier,
     pub clock: Box<dyn Clock + Send + Sync>,
     pub identity: IdentityLink,
@@ -37,6 +40,8 @@ pub struct SignedIn {
 pub fn routes(signed: SignedIn) -> Router {
     Router::new()
         .route("/api/reader/books/{slug}/copy", get(copy_route))
+        .route("/api/reader/books/{slug}/open", post(open_route))
+        .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
         .with_state(Arc::new(signed))
 }
 
@@ -86,7 +91,10 @@ struct CopyState {
 }
 
 /// The copy a reader would get for the slug: the Ready one, else the newest Building or Failed.
-async fn current_copy(pool: &PgPool, slug: &str) -> Result<Option<(Uuid, Uuid, String)>, Failure> {
+pub(crate) async fn current_copy(
+    pool: &PgPool,
+    slug: &str,
+) -> Result<Option<(Uuid, Uuid, String)>, Failure> {
     if slug.is_empty() || slug.len() > LONGEST_SLUG {
         return Ok(None);
     }

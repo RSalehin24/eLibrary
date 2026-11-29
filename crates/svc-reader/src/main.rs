@@ -22,6 +22,7 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
     let config = ReaderConfig::load(&EnvSource)?;
     let signed = SignedIn {
         pool: pool.clone(),
+        packages: config.packages.clone(),
         verifier: config.verifier,
         clock: Box::new(SystemClock),
         identity: IdentityLink {

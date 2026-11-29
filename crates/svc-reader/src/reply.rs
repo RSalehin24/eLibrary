@@ -21,7 +21,47 @@ pub(crate) enum Failure {
     Forbidden,
     /// Identity did not answer; nothing is allowed on error.
     PeerUnavailable,
+    /// A refusal from the error catalog's "Reader" table.
+    Reader(ReaderCode),
+    /// The per-user open limit is reached; seconds until it frees.
+    RateLimited(u64),
     Internal,
+}
+
+/// The reader-specific codes (error catalog, "Reader").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReaderCode {
+    TicketInvalid,
+    TicketExpired,
+    ReadOnceConsumed,
+    CopyUnavailable,
+}
+
+impl ReaderCode {
+    fn parts(self) -> (StatusCode, &'static str, &'static str) {
+        match self {
+            Self::TicketInvalid => (
+                StatusCode::FORBIDDEN,
+                "ticket_invalid",
+                "The reading ticket is not valid; open the book again.",
+            ),
+            Self::TicketExpired => (
+                StatusCode::GONE,
+                "ticket_expired",
+                "The reading ticket has expired; open the book again.",
+            ),
+            Self::ReadOnceConsumed => (
+                StatusCode::FORBIDDEN,
+                "read_once_consumed",
+                "The single reading of this book was already used.",
+            ),
+            Self::CopyUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "copy_unavailable",
+                "The book is not ready to read yet.",
+            ),
+        }
+    }
 }
 
 impl From<sqlx::Error> for Failure {
@@ -31,30 +71,50 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+const NO_BOOK: &str = "There is no such book.";
+const SIGN_IN: &str = "Sign in first.";
+const NO_TOKEN: &str = "The service token is missing or not valid.";
+const NOT_ALLOWED: &str = "This is not allowed for you.";
+const RETRY: &str = "Try again shortly.";
+const BROKEN: &str = "Something went wrong.";
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        let (code, message) = match self {
-            Self::NotFound => (CommonErrorCode::NotFound, "There is no such book."),
-            Self::Unauthenticated => (CommonErrorCode::Unauthenticated, "Sign in first."),
-            Self::ServiceToken => (
-                CommonErrorCode::ServiceTokenInvalid,
-                "The service token is missing or not valid.",
-            ),
-            Self::Forbidden => (CommonErrorCode::Forbidden, "This is not allowed for you."),
-            Self::PeerUnavailable => (CommonErrorCode::PeerUnavailable, "Try again shortly."),
-            Self::Internal => (CommonErrorCode::InternalError, "Something went wrong."),
-        };
-        let wait = matches!(self, Self::PeerUnavailable).then_some(PEER_RETRY_SECONDS);
-        envelope(code, message, wait)
+        let retry = Some(PEER_RETRY_SECONDS);
+        match self {
+            Self::Reader(code) => reader(code),
+            Self::RateLimited(wait) => rate_limited(wait),
+            Self::PeerUnavailable => common(CommonErrorCode::PeerUnavailable, RETRY, retry),
+            Self::NotFound => common(CommonErrorCode::NotFound, NO_BOOK, None),
+            Self::Unauthenticated => common(CommonErrorCode::Unauthenticated, SIGN_IN, None),
+            Self::ServiceToken => common(CommonErrorCode::ServiceTokenInvalid, NO_TOKEN, None),
+            Self::Forbidden => common(CommonErrorCode::Forbidden, NOT_ALLOWED, None),
+            Self::Internal => common(CommonErrorCode::InternalError, BROKEN, None),
+        }
     }
 }
 
-fn envelope(code: CommonErrorCode, message: &str, retry_after: Option<u64>) -> Response {
+fn reader(code: ReaderCode) -> Response {
+    let (status, name, message) = code.parts();
+    let wait = (code == ReaderCode::CopyUnavailable).then_some(PEER_RETRY_SECONDS);
+    coded(status, (name, message), wait)
+}
+
+fn rate_limited(wait: u64) -> Response {
+    let body = ("rate_limited", "Too many requests; wait.");
+    coded(StatusCode::TOO_MANY_REQUESTS, body, Some(wait))
+}
+
+fn common(code: CommonErrorCode, message: &str, retry_after: Option<u64>) -> Response {
     let status =
         StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    coded(status, (code.as_str(), message), retry_after)
+}
+
+fn coded(status: StatusCode, (code, message): (&str, &str), retry_after: Option<u64>) -> Response {
     let body = ErrorEnvelope {
         error: ErrorBody {
-            code: code.as_str().to_owned(),
+            code: code.to_owned(),
             message: message.to_owned(),
             // why: the gateway does not pass a request id yet.
             request_id: String::new(),
