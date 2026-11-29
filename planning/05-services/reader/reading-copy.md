@@ -38,6 +38,10 @@ Determinism: output is a pure function of the EPUB bytes and `parser_version` (s
 - Images come from manifest items of type `image/*`: read by manifest path (10 MiB each, 64 MiB together, else `package_too_large`), media type from the bytes (JPEG, PNG, GIF, WebP), id the SHA-256 of the bytes, identical bytes stored once. A missing, oversized or unrecognised image is skipped and the reference to it is dropped; SVG is skipped until decided. Only images that a section refers to are kept.
 - Link forms: `#fragment`, `#section:<section_id>[#fragment]`, `#resource:<sha256>`; any reference that names nothing of this book is dropped.
 
+### The package file as built (`svc_reader::package`, 2026-11-29)
+
+One JSON file per copy at `<ELIBRARY_READER_PACKAGE_ROOT>/<book_id>/<version_id>.json` (volume `reader-files`), keys in a fixed order, no timestamps: `book_id`, `version_id`, `parser_version`, `manifest` (`title`, `language`, `direction`, `sections[{id, title, html_bytes, text_utf16}]`), `toc` (`title`, `section_id`, `fragment`, `depth`), `chapters[{id, title, html}]`, `resources[{id, media_type, sha256, data}]` with base64 data. The text layer is not stored; it is recomputed from `html`. `content_hash` is the SHA-256 of the file. The Ready transition and the replacement of the previous Ready copy are one transaction under a per-book advisory lock; a build that finishes after a newer copy of the book is Ready is withdrawn instead.
+
 ## Package contract (REQ-RDR-008, 025)
 
 One response, shape in the [HTTP contract](../../07-contracts/http/reader.md): `{book_id, version_id, parser_version, manifest, toc, chapters[{id, title, html}], resources[{id, media_type, sha256, data}]}`. Served only after identity verification with redemption; `private, no-store`, nosniff and a CSP that forbids script and external loads. No per-chapter route, no EPUB route.

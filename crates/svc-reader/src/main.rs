@@ -21,6 +21,7 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
         pool,
         caller: Caller::new(config.issuer),
         catalog_base: config.catalog_base,
+        packages: config.packages,
     };
     tokio::spawn(runner::run(loops));
     Ok(Router::new())

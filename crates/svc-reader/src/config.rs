@@ -1,6 +1,7 @@
 //! Reader's settings beyond the common ones: where catalog is and the key reader signs its
 //! service tokens with (D-101).
 
+use crate::package_store::PackageStore;
 use platform_config::{ConfigError, ConfigSource, read_own_signing_key};
 use platform_service_token::{KeyId, ServiceName, SigningKey, TokenIssuer};
 
@@ -8,10 +9,11 @@ type BuildError = Box<dyn std::error::Error + Send + Sync>;
 
 const CATALOG_KEY: &str = "ELIBRARY_UPSTREAM_CATALOG";
 
-/// What the event pull needs to reach catalog.
+/// What the loops need: where catalog is, the signing key and the package directory.
 pub struct ReaderConfig {
     pub catalog_base: String,
     pub issuer: TokenIssuer,
+    pub packages: PackageStore,
 }
 
 impl ReaderConfig {
@@ -31,6 +33,7 @@ impl ReaderConfig {
         Ok(Self {
             catalog_base,
             issuer,
+            packages: PackageStore::from_config(source)?,
         })
     }
 }
