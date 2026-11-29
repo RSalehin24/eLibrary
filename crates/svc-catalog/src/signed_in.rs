@@ -55,6 +55,7 @@ pub(crate) fn routes(signed: SignedIn) -> Router {
         .route("/api/catalog/books/{slug}/kindle", post(send_route))
         .route("/api/catalog/books/{slug}/kindle-requests", get(list_route))
         .merge(files::routes())
+        .merge(crate::manage::routes())
         .with_state(Arc::new(signed))
 }
 

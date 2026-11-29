@@ -21,6 +21,7 @@ mod internal_writes;
 pub mod jobs;
 mod kindle;
 mod kindle_requests;
+mod manage;
 mod matching;
 mod outbox;
 pub mod preview;

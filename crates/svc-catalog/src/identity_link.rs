@@ -51,6 +51,12 @@ struct CheckBody<'a> {
     book_state: BookState,
 }
 
+#[derive(Serialize)]
+struct GlobalCheck<'a> {
+    user_id: Uuid,
+    scope: &'a str,
+}
+
 #[derive(Deserialize)]
 struct CheckAnswer {
     decision: String,
@@ -104,6 +110,28 @@ impl IdentityLink {
                 published: true,
                 deleted: false,
             },
+        };
+        let url = format!("{}/internal/check", self.base);
+        let reply = self
+            .send((Method::POST, &url, SignedCall::json_body(&body)), now)
+            .await?;
+        let answer: CheckAnswer = parse(&reply, StatusCode::OK)?;
+        match (answer.decision.as_str(), answer.reason) {
+            ("allow", None) => Ok(Decision::Allow),
+            ("deny", Some(reason)) => Ok(Decision::Deny(reason)),
+            _ => Err(PeerDown),
+        }
+    }
+
+    /// The decision on a global scope (no book), such as `manage_catalog`.
+    pub(crate) async fn check_scope(
+        &self,
+        (user, scope): (Uuid, &str),
+        now: Instant,
+    ) -> Result<Decision, PeerDown> {
+        let body = GlobalCheck {
+            user_id: user,
+            scope,
         };
         let url = format!("{}/internal/check", self.base);
         let reply = self
