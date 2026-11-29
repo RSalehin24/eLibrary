@@ -56,3 +56,8 @@ Targets are provisional until the first gold baseline (G6 reports actuals and ad
 ## Lexicon correctness (Bengali)
 
 Lexicon entries keep their vowel signs (for example লেখক, অনুবাদক, সম্পাদক, সংকলক, রূপান্তর, প্রকাশনী, উৎসর্গ); the legacy vowel-stripped lists are not imported. Entries are compared only as whole tokens after `exact_key`, never by substring. CI checks: every lexicon line is NFC and contains no ZWJ/ZWNJ; each rule example is a unit test with at least one negative example where a longer word contains the entry (for example প্রথমা versus প্রথম).
+
+## As built (`crates/domain-ruleset`, 2026-11-29)
+
+Pure crate, depending only on `domain-text`. `Lexicon::parse(name, text)` reads a lexicon file (one whole token or phrase per line; blank lines and `#` comments skipped) and reports every bad line with its number: `NotNfc`, `HasJoiner` (ZWJ or ZWNJ), `Duplicate` (equal after `exact_key`) and `Empty` (no letter or digit after `exact_key`). `is_exactly(text)` and `occurs_in(text)` compare `exact_key` tokens, so an entry matches only as consecutive whole tokens (প্রথমা does not match প্রথম; case, digit form and joiners of the text are folded). 4 tests. Not built: the `ruleset.toml` and label-file readers, the directory hash, the example-as-test harness and the lexicon files themselves (the word lists need the owner's or the gold set's review).
+
