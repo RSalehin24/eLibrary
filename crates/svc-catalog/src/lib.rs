@@ -29,6 +29,7 @@ mod metadata;
 mod outbox;
 mod percent;
 pub mod preview;
+mod preview_route;
 mod publish;
 mod range;
 mod reply;

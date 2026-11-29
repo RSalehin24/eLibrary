@@ -57,6 +57,7 @@ pub(crate) fn routes(signed: SignedIn) -> Router {
         .merge(files::routes())
         .merge(crate::manage::routes())
         .merge(crate::shelf::routes())
+        .merge(crate::preview_route::routes())
         .with_state(Arc::new(signed))
 }
 

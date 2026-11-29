@@ -232,3 +232,60 @@ async fn the_browse_scope_decides() -> Result<(), Failure> {
     assert_eq!([shelf, filters], [StatusCode::FORBIDDEN; 2]);
     world.clean()
 }
+
+const PREVIEW_PATH: &str = "/api/catalog/books/pather-panchali/preview";
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn the_preview_is_the_sanitized_artifact_marked_noindex() -> Result<(), Failure> {
+    let (world, stub) = world().await?;
+    let request = Request::builder()
+        .uri(PREVIEW_PATH)
+        .header(AUTHORIZATION, format!("Service {}", token_for("gateway")?))
+        .header("x-user-id", ALICE)
+        .body(Body::empty())?;
+    let response = world.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let robots = response
+        .headers()
+        .get("x-robots-tag")
+        .and_then(|v| v.to_str().ok());
+    assert_eq!(robots, Some("noindex"));
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(at(&body, "/title"), Some("পথের পাঁচালী"));
+    let html = at(&body, "/preview/html").ok_or("preview")?;
+    assert!(
+        html.contains("First page") && !html.contains("script"),
+        "{html}"
+    );
+    let scope = stub
+        .checks()
+        .last()
+        .and_then(|c| at(c, "/scope").map(str::to_owned));
+    assert_eq!(scope.as_deref(), Some("preview"));
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn the_preview_needs_the_scope_and_a_visible_book() -> Result<(), Failure> {
+    let (world, stub) = world().await?;
+    let archive = format!("/api/catalog/manage/books/{BOOK}/archive");
+    stub.set(json!({"decision": "deny", "reason": "no_scope"}), None);
+    assert_eq!(
+        call(&world.app, ALICE, ("GET", PREVIEW_PATH, None))
+            .await?
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    stub.set(json!({"decision": "allow"}), None);
+    call(&world.app, ALICE, ("POST", &archive, None)).await?;
+    assert_eq!(
+        call(&world.app, ALICE, ("GET", PREVIEW_PATH, None))
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    world.clean()
+}
