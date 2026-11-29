@@ -92,6 +92,19 @@ pub struct Worker {
     pub executors: HashMap<Kind, Arc<dyn Executor>>,
 }
 
+/// Refuses a worker that could never run a job: no name to hold leases under, or a lease that
+/// expires at once.
+///
+/// # Errors
+/// With the reason, as text.
+pub fn checked(worker: Worker) -> Result<Worker, &'static str> {
+    match (worker.name.is_empty(), worker.lease.is_zero()) {
+        (true, _) => Err("the worker needs a name"),
+        (_, true) => Err("the lease must be longer than zero"),
+        (false, false) => Ok(worker),
+    }
+}
+
 const NO_EXECUTOR: &str = "no_executor";
 
 fn missing() -> JobError {

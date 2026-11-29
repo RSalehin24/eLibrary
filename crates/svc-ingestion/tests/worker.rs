@@ -250,3 +250,20 @@ async fn an_expired_lease_is_reaped_and_its_attempt_marked_lost() -> Result<(), 
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_round_runs_jobs_back_to_back_up_to_its_limit() -> Result<(), Failure> {
+    let h = harness(Some((
+        vec![Outcome::Finished(Advance::Next(Kind::Curate))],
+        false,
+    )))
+    .await?;
+    assert_eq!(svc_ingestion::runner::run_jobs(&h.worker, 1).await, 1);
+    assert_eq!(status(&h.pool).await?, "queued");
+    // The curate job has no executor: it runs, fails, and the queue is then empty.
+    assert_eq!(svc_ingestion::runner::run_jobs(&h.worker, 5).await, 1);
+    assert_eq!(status(&h.pool).await?, "failed");
+    assert_eq!(svc_ingestion::runner::run_jobs(&h.worker, 5).await, 0);
+    Ok(())
+}

@@ -2257,6 +2257,7 @@ dependencies = [
  "axum",
  "platform-http",
  "platform-obs",
+ "platform-random",
  "platform-startup",
  "platform-testkit",
  "platform-time",
@@ -2264,6 +2265,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
