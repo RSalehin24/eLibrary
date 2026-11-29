@@ -9,9 +9,11 @@ mod compose;
 mod facts;
 mod manifest;
 mod regions;
+mod validate;
 
 pub use compose::{
     Completeness, ComposeError, Composed, Issue, Loader, ReadFailure, Rules, compose,
 };
 pub use facts::{BookFacts, Edition, EntityRules, facts_of};
 pub use manifest::{LeafState, Manifest, PageEntry};
+pub use validate::{Finding, ReviewKind, Status, Validation, validate};

@@ -322,3 +322,16 @@ proptest! {
         prop_assert!(done.ledger.verify().is_ok());
     }
 }
+
+#[test]
+fn a_locked_chapter_asks_for_a_locked_source_review() -> Result<(), Failure> {
+    use domain_compose::{BookFacts, ReviewKind, Status, validate};
+    let states = [LeafState::Text, LeafState::Locked, LeafState::Text];
+    let done = run(&manifest(&PATHS, &states), &texts(&PATHS))?;
+    let verdict = validate(&done, &BookFacts::default(), true);
+    assert_eq!(verdict.status, Status::NeedsReview);
+    let locked = verdict.findings.iter().find(|f| f.code == "source.locked");
+    assert_eq!(locked.map(|f| f.review), Some(ReviewKind::LockedSource));
+    assert_eq!(locked.map(|f| f.subject.as_str()), Some("/lessons/b/"));
+    Ok(())
+}

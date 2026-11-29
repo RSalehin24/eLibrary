@@ -168,3 +168,37 @@ fn a_book_without_a_book_info_page_has_no_facts() -> Result<(), Failure> {
     assert_eq!(facts.credits.len() + facts.unlabelled.len(), 0);
     Ok(())
 }
+
+mod validation {
+    use super::{INFO, composed, entity_rules};
+    use domain_compose::{ReviewKind, Status, facts_of, validate};
+
+    type Failure = Box<dyn std::error::Error>;
+
+    #[test]
+    fn a_book_with_author_title_and_body_is_ready() -> Result<(), Failure> {
+        let done = composed(INFO)?;
+        let facts = facts_of(&done, &entity_rules()?);
+        let verdict = validate(&done, &facts, true);
+        assert_eq!(verdict.findings, vec![]);
+        assert_eq!(verdict.status, Status::Ready);
+        Ok(())
+    }
+
+    #[test]
+    fn no_author_and_no_title_each_ask_for_review() -> Result<(), Failure> {
+        let done = composed("<p>শুধু একটি অনুচ্ছেদ</p>")?;
+        let facts = facts_of(&done, &entity_rules()?);
+        let verdict = validate(&done, &facts, false);
+        let codes: Vec<&str> = verdict.findings.iter().map(|f| f.code).collect();
+        assert_eq!(codes, vec!["book.no_title", "entity.no_author"]);
+        assert_eq!(verdict.status, Status::NeedsReview);
+        assert!(
+            verdict
+                .findings
+                .iter()
+                .all(|f| f.review == ReviewKind::LowConfidenceEntity)
+        );
+        Ok(())
+    }
+}

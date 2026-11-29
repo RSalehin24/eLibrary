@@ -158,3 +158,6 @@ Retention is a `retention` job (daily, idempotent), never a handler.
 ## 12. Value types
 
 `UrlKey`, `ExactKey`, `LooseKey`, `BlockId`, `Sha256`, `RulesetVersion`, `Confidence(0.0..=1.0)`, `Evidence{block_ids, extractor, rule_id, confidence}`, `ReasonCode` (closed enum), `SafeHtml`, `JobError`, `Lease{owner, epoch}`.
+
+Validation as built (`domain-compose::validate(&Composed, &BookFacts, has_title) -> Validation {status, findings}`, 2026-11-29): each finding has a stable `code`, the review kind it asks for (`IncompleteSource`, `LockedSource`, `AmbiguousStructure`, `LowConfidenceEntity`) and its subject (a source path, a section or a name). Codes: `source.locked`, `source.unreachable`, `source.not_fetched`, `source.unreadable`, `source.no_body`, `tree.*` (one per `TreeIssue`), `book.no_title`, `entity.no_author` (no writer credit with a `Person` verdict), `entity.doubtful_name` (any credit that is not a `Person`). Status is `Ready` with no finding, else `NeedsReview`; `Invalid` is not produced yet (a lost block is `ComposeError::Conservation`, which stops the job). Not checked yet: a missing canonical URL, duplicate section paths in display, an empty chapter above the threshold, language, sentinel-title pages. 3 tests.
+
