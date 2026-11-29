@@ -51,8 +51,8 @@ Precedence: the user's explicit instruction, then the nearest `AGENTS.md`/this f
 - Report what was changed vs only inspected, and what could not be verified.
 
 ## Autopilot (D-104 to D-118)
-- Sessions started by the supervisor follow `.claude/autopilot/PROTOCOL.md`: one step per session, handoff in `STATUS.md`, commit, then `autopilot.py step-done`.
-- At 75% context (hook message), or at the end of a step, do the handoff; a fresh session continues the work. A manual session hands over with `autopilot.py handover` (D-112): the supervisor closes it once idle and starts a fresh autopilot session, so work goes on while the owner is away.
+- Sessions started by the supervisor follow `.claude/autopilot/PROTOCOL.md`: steps chained until the handoff at 85% context (D-130), handoff in `STATUS.md`, commit, then `autopilot.py step-done`.
+- At 85% context (hook message, D-130; the owner moved it from 75%), or when no unblocked step is left, do the handoff; between those, keep chaining committed steps in the same session. A fresh session continues the work. A manual session hands over with `autopilot.py handover` (D-112): the supervisor closes it once idle and starts a fresh autopilot session, so work goes on while the owner is away.
 - One session per project at a time (D-117): a newer session is blocked while another runs in the project, and plain `claude` opens the running one. Subagents are fine. To switch, end the other session: `/exit` in it (also for background sessions opened with plain `claude` or the status-bar list, D-118) or `claude stop <id>`; stopping the autopilot session pauses autopilot.
 - Other running sessions show in the status line (`+2 sessions (1 needs input)`) and in the VS Code status-bar item "Claude: +N sessions"; clicking it opens a session in a VS Code terminal (D-116).
 - UI: design in Figma and get the owner's approval before writing UI code.

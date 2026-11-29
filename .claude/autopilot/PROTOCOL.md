@@ -2,15 +2,15 @@
 
 Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-118, I-29) follow this protocol on top of `CLAUDE.md`.
 
-## One step per session
+## Steps per session (D-130)
 
 1. Read `planning/STATUS.md` only, then just the documents the next step needs.
-2. Do exactly one step: one coherent slice that ends with green gates and a commit, such as one route group with its tests, one migration with its constraint tests, or one plan stage.
+2. Do one step at a time: one coherent slice that ends with green gates and a commit, such as one route group with its tests, one migration with its constraint tests, or one plan stage. After a committed step, start the next unblocked step in the same session; the session ends only at the handoff below (owner, D-130: a new session only at 85% context).
 3. Decisions: ask with `AskUserQuestion` (CLAUDE.md rule) and wait for the answer. Never assume one. Record each answer in the main checkout's `planning/DECISIONS.md` right away, with the next free number there (I-29: an answer kept only in a worktree was lost on interruption and its number collided). The owner sees the session in the VS Code task "Autopilot: follow sessions" (D-109) or with `claude attach <id>`.
 4. UI work (D-104): design it in Figma first and get the owner's approval through `AskUserQuestion` before you write any UI code. While a design waits for approval, continue with backend work.
 5. Work in the main checkout on its current branch. The next session reads `STATUS.md` from there, so a worktree's commits must be fast-forwarded onto that branch before `step-done`, which refuses to run from a worktree. Never move the session itself into a worktree (I-29). Subagents may use worktrees for isolation, but their results must be merged back the same way.
 
-## End of a step (the handoff)
+## The handoff (at 85% context, or when no unblocked step is left)
 
 1. Update `planning/STATUS.md` so a cold session can resume: what was done, the exact next action, anything left unverified. Update other affected plan docs and `DECISIONS.md` in the same change.
 2. Run the relevant gates (`cargo xtask check`, `python3 planning/tools/check_plan.py`) in a background subagent on a snapshot copy, and keep working meanwhile (D-114), under the resource limits in CLAUDE.md. Decision questions carry full context (D-111).
@@ -19,7 +19,7 @@ Sessions started by the supervisor (`autopilot.py`, decisions D-104 to D-118, I-
 
 ## Early handoff
 
-When a hook reports that context has reached 75% (D-106) or the weekly limit has reached 99% (D-108), stop at the next safe point and do the handoff. If the step is unfinished and the gates do not pass, leave the work uncommitted, describe it precisely under "Next action" in `STATUS.md`, and run `step-done --wip`.
+When a hook reports that context has reached 85% (D-130, was 75% in D-106) or the weekly limit has reached 99% (D-108), stop at the next safe point and do the handoff. If the step is unfinished and the gates do not pass, leave the work uncommitted, describe it precisely under "Next action" in `STATUS.md`, and run `step-done --wip`.
 
 ## Usage limits
 

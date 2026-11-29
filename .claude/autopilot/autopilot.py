@@ -9,7 +9,7 @@ Subcommands
   step-done [--wip] [--note TEXT]
                     called by Claude at the end of a step (autopilot session only)
   handover [--wip] [--note TEXT]
-                    called by a manual session at 75% context (D-112): the supervisor closes
+                    called by a manual session at 85% context (D-112): the supervisor closes
                     it once idle and starts a fresh autopilot session from STATUS.md
   attach [--follow] show the current session in this terminal; --follow re-attaches to each
                     new session (the VS Code task "Autopilot: follow sessions" runs this, D-109)
@@ -36,7 +36,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "elibrary-autopilot"
 UNIT = "elibrary-autopilot"
 AWAKE_UNIT = f"{UNIT}-awake.service"
-CTX_LIMIT = 75  # D-106: start a new session at 75 % context
+CTX_LIMIT = 85  # D-130 (was 75 in D-106): start a new session at 85 % context
 WEEKLY_CAP = 99  # D-108: stop unattended work at 99 % of the weekly limit
 FIVE_HOUR_CAP = 100
 MAX_LAUNCHES_PER_HOUR = 4  # runaway guard
@@ -49,7 +49,8 @@ CMD_TIMEOUT = 60
 
 NEW_PROMPT = (
     "Autopilot step. Read .claude/autopilot/PROTOCOL.md and follow it: read planning/STATUS.md, "
-    "do exactly the next step, then finish with the handoff and step-done."
+    "do the next step, then the following ones one after another (D-130); do the handoff and "
+    "step-done only when the context hook says so (85%) or nothing unblocked is left."
 )
 RESUME_PROMPT = (
     "Autopilot: this session was interrupted (usage limit or restart). Continue the current step "
