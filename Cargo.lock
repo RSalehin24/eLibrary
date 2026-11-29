@@ -2281,6 +2281,7 @@ dependencies = [
  "domain-ruleset",
  "domain-structure",
  "domain-text",
+ "platform-config",
  "platform-http",
  "platform-obs",
  "platform-random",

@@ -1,13 +1,14 @@
 //! Ingestion worker: the shared startup, then the job loop (claim, run, settle, reap). It has
-//! no public routes and uses the `ingestion` database. No executors are registered yet, so a
-//! job of any kind would end `failed` with `no_executor`; nothing creates jobs until the API
-//! and the first executor exist.
+//! no public routes and uses the `ingestion` database. The `curate` executor is registered only when
+//! `ELIBRARY_INGESTION_DATA_ROOT` and `ELIBRARY_RULESET_DIR` are set; any other job ends `failed`
+//! with `no_executor`. Nothing creates jobs until the request API exists.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use platform_config::EnvSource;
 use platform_http::ContractVersion;
 use platform_obs::ServiceIdentity;
 use platform_random::{OsRandom, uuid_v7};
@@ -15,8 +16,12 @@ use platform_startup::{ServiceSpec, StartupError, run};
 use platform_time::{Clock, SystemClock};
 use sqlx::PgPool;
 use svc_ingestion::MIGRATIONS;
+use svc_ingestion::curate::Curate;
+use svc_ingestion::curate_config::CurateConfig;
+use svc_ingestion::queue::Kind;
+use svc_ingestion::ruleset::load;
 use svc_ingestion::runner::{self, Pace};
-use svc_ingestion::worker::{Worker, checked};
+use svc_ingestion::worker::{Executor, Worker, checked};
 use uuid::Uuid;
 
 type BuildError = Box<dyn std::error::Error + Send + Sync>;
@@ -30,15 +35,33 @@ fn new_id() -> Uuid {
     uuid_v7(SystemClock.now().unix_millis(), &OsRandom).unwrap_or_else(|_| Uuid::nil())
 }
 
+/// The job executors this worker can run. `curate` needs its data root and a ruleset
+/// directory; with neither configured it is left out and a curate job fails `no_executor`.
+fn executors(pool: &PgPool) -> Result<HashMap<Kind, Arc<dyn Executor>>, BuildError> {
+    let mut all: HashMap<Kind, Arc<dyn Executor>> = HashMap::new();
+    if let Some(config) = CurateConfig::load(&EnvSource)? {
+        let curate = Curate {
+            pool: pool.clone(),
+            root: config.data_root,
+            ruleset: Arc::new(load(&config.ruleset_dir)?),
+            clock: Arc::new(SystemClock),
+            ids: Arc::new(new_id),
+        };
+        all.insert(Kind::Curate, Arc::new(curate));
+    }
+    Ok(all)
+}
+
 /// Starts the job loop and returns no routes; a worker that cannot run stops startup.
 fn routes(pool: PgPool) -> Result<Router, BuildError> {
+    let executors = executors(&pool)?;
     let worker = Worker {
         pool,
         name: format!("ingestion-worker-{}", std::process::id()),
         lease: LEASE,
         clock: Arc::new(SystemClock),
         ids: Arc::new(new_id),
-        executors: HashMap::new(),
+        executors,
     };
     let worker = checked(worker)?;
     tokio::spawn(runner::run(worker, Pace::default()));
