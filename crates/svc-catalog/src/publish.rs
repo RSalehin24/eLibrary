@@ -41,6 +41,8 @@ pub(crate) enum Outcome {
 pub(crate) enum PublishError {
     SlugTaken,
     BookDeleted,
+    /// The source key is linked to another book.
+    SourceTaken,
     /// A verified file was removed before the transaction began; ingestion stages it again.
     ArtifactGone,
     Database(sqlx::Error),
@@ -126,6 +128,7 @@ pub(crate) async fn publish(pool: &PgPool, call: &Call<'_>) -> Result<Outcome, P
     if let Some(found) = existing(&mut *tx, call.book_id, &call.intake.build_hash).await? {
         return Ok(Outcome::Replayed(found));
     }
+    link_source(&mut tx, call).await?;
     let draft = Draft {
         call,
         version_id: Uuid::now_v7(),
@@ -141,6 +144,33 @@ pub(crate) async fn publish(pool: &PgPool, call: &Call<'_>) -> Result<Outcome, P
         version_no: draft.version_no,
         state: "published".to_owned(),
     }))
+}
+
+/// Links the book to its source; the same link again changes nothing, a key another book
+/// holds refuses.
+async fn link_source(tx: &mut Tx<'_>, call: &Call<'_>) -> Result<(), PublishError> {
+    let Some(source) = &call.intake.source else {
+        return Ok(());
+    };
+    sqlx::query(
+        "insert into book_sources (book_id, source_url, source_key, first_linked_at)
+         values ($1, $2, $3, $4) on conflict (source_key) do nothing",
+    )
+    .bind(call.book_id)
+    .bind(&source.url)
+    .bind(source.key.as_str())
+    .bind(call.now.to_offset_date_time())
+    .execute(&mut **tx)
+    .await?;
+    let owner: Uuid = sqlx::query_scalar("select book_id from book_sources where source_key = $1")
+        .bind(source.key.as_str())
+        .fetch_one(&mut **tx)
+        .await?;
+    if owner == call.book_id {
+        Ok(())
+    } else {
+        Err(PublishError::SourceTaken)
+    }
 }
 
 /// Takes the sweep lock shared until commit, then confirms every file is still stored: the sweep

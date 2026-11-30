@@ -17,6 +17,8 @@ const MAX_NAME: usize = 300;
 const MAX_CREDITS: usize = 100;
 const MAX_BUILDER_VERSION: usize = 100;
 const MAX_REQUEST_ID: usize = 200;
+/// Longest source URL kept (my choice, not in the limits table).
+const MAX_SOURCE_URL: usize = 2_048;
 
 /// The request body as sent; unknown fields are refused so a misspelt field never goes unnoticed.
 #[derive(Debug, Deserialize)]
@@ -26,6 +28,9 @@ pub(crate) struct PublishBody {
     source_hash: String,
     builder_version: String,
     ingestion_request_id: Option<String>,
+    /// The canonical source URL and its key (SHA-256 of it, hex); both or neither.
+    source_url: Option<String>,
+    source_key: Option<String>,
     slug: String,
     title: String,
     subtitle: Option<String>,
@@ -128,6 +133,36 @@ pub(crate) struct Credit {
     pub(crate) key: ExactKey,
 }
 
+/// Where the book came from: the canonical URL and its key (`books/match` rule 1).
+#[derive(Debug, Clone)]
+pub(crate) struct SourceLink {
+    pub(crate) url: String,
+    pub(crate) key: BlobId,
+}
+
+fn source_link(
+    url: Option<String>,
+    key: Option<String>,
+) -> Result<Option<SourceLink>, IntakeError> {
+    match (url, key) {
+        (None, None) => Ok(None),
+        (Some(url), Some(key)) => {
+            let fine = (1..=MAX_SOURCE_URL).contains(&url.chars().count())
+                && (url.starts_with("https://") || url.starts_with("http://"))
+                && !url.chars().any(char::is_control);
+            let url = fine
+                .then_some(url)
+                .ok_or(IntakeError::Invalid("source_url"))?;
+            Ok(Some(SourceLink {
+                url,
+                key: hash(&key, "source_key")?,
+            }))
+        }
+        (Some(_), None) => Err(IntakeError::Invalid("source_key")),
+        (None, Some(_)) => Err(IntakeError::Invalid("source_url")),
+    }
+}
+
 /// A publish request that passed every metadata check.
 #[derive(Debug, Clone)]
 pub(crate) struct Intake {
@@ -135,6 +170,7 @@ pub(crate) struct Intake {
     pub(crate) source_hash: BlobId,
     pub(crate) builder_version: String,
     pub(crate) ingestion_request_id: Option<String>,
+    pub(crate) source: Option<SourceLink>,
     pub(crate) slug: SlugParam,
     pub(crate) title: DisplayText,
     /// The title's keys for duplicate matching (never empty).
@@ -173,6 +209,7 @@ impl Intake {
                 "builder_version",
             )?,
             ingestion_request_id: request_id(body.ingestion_request_id)?,
+            source: source_link(body.source_url, body.source_key)?,
             slug: SlugParam::parse(&body.slug).ok_or(IntakeError::Invalid("slug"))?,
             title_loose_key: FuzzyKey::new(title.as_str()),
             title,

@@ -63,6 +63,7 @@ fn book_routes() -> axum::Router<Arc<SignedIn>> {
             "/api/catalog/manage/books/{id}/archive",
             post(archive_route),
         )
+        .route("/api/catalog/manage/books/{id}/source", get(source_route))
         .route(
             "/api/catalog/manage/books/{id}/restore",
             post(crate::restore::restore_route),
@@ -269,6 +270,45 @@ async fn detail_route(
         versions,
     };
     Ok(private_json(StatusCode::OK, &detail))
+}
+
+#[derive(Serialize)]
+struct SourceView {
+    source_url: String,
+    source_key: String,
+    first_linked_at: String,
+}
+
+/// `GET /api/catalog/manage/books/{id}/source`: the links to the book's sources, the only place
+/// they are shown; `404` for an unknown book.
+async fn source_route(
+    State(signed): State<Arc<SignedIn>>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    operator(&headers, &signed).await?;
+    let known: Option<Uuid> = sqlx::query_scalar("select id from books where id = $1")
+        .bind(id)
+        .fetch_optional(&signed.pool)
+        .await?;
+    known.ok_or(Failure::NotFound)?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        r#"select source_url, source_key,
+                  to_char(first_linked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+             from book_sources where book_id = $1 order by first_linked_at, source_key"#,
+    )
+    .bind(id)
+    .fetch_all(&signed.pool)
+    .await?;
+    let items: Vec<SourceView> = rows
+        .into_iter()
+        .map(|(source_url, source_key, first_linked_at)| SourceView {
+            source_url,
+            source_key,
+            first_linked_at,
+        })
+        .collect();
+    Ok(private_json(StatusCode::OK, &json!({ "items": items })))
 }
 
 /// What the book was before a change: its pointer and whether it was deleted.

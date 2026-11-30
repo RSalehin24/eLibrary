@@ -11,6 +11,8 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::blobs::BlobId;
+
 /// At most this many candidates in one reply, exact title matches first.
 pub(crate) const MAX_CANDIDATES: usize = 50;
 /// One list in the probe: the credit limit of intake.
@@ -30,6 +32,8 @@ pub(crate) struct MatchBody {
     translators: Vec<String>,
     category: Option<String>,
     edition: Option<EditionBody>,
+    /// The request's canonical source key (SHA-256 hex): rule 1, source identity.
+    source_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +59,7 @@ pub(crate) struct Probe {
     translators: BTreeSet<String>,
     category: Option<String>,
     edition: Edition,
+    source: Option<BlobId>,
 }
 
 impl Probe {
@@ -70,6 +75,10 @@ impl Probe {
             translators: keys(&body.translators).ok_or("translators")?,
             category: optional_key(body.category.as_deref(), "category")?,
             edition: edition(body.edition)?,
+            source: body
+                .source_key
+                .map(|text| BlobId::parse(&text).ok_or("source_key"))
+                .transpose()?,
         })
     }
 }
@@ -132,9 +141,19 @@ pub(crate) struct Candidate {
     evidence: Evidence,
 }
 
+/// The book a source key is linked to; a deleted book still counts.
+#[derive(Debug, Serialize)]
+pub(crate) struct SourceMatch {
+    book_id: Uuid,
+    slug: String,
+    deleted: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Matches {
     normalizer_version: u32,
+    /// The book already linked to the probe's source key, whatever its title (rule 1).
+    source: Option<SourceMatch>,
     exact: Vec<Candidate>,
     near: Vec<Candidate>,
     /// More than `MAX_CANDIDATES` books matched; the near matches are cut first.
@@ -196,10 +215,32 @@ pub(crate) async fn candidates(pool: &PgPool, probe: &Probe) -> Result<Matches, 
         .partition(|candidate| candidate.evidence.title == "exact");
     Ok(Matches {
         normalizer_version: NORMALIZER_VERSION,
+        source: source_match(pool, probe).await?,
         exact,
         near,
         truncated,
     })
+}
+
+async fn source_match(pool: &PgPool, probe: &Probe) -> Result<Option<SourceMatch>, sqlx::Error> {
+    let Some(key) = &probe.source else {
+        return Ok(None);
+    };
+    let row = sqlx::query(
+        "select b.id, b.slug, b.deleted_at is not null as deleted
+           from book_sources s join books b on b.id = s.book_id where s.source_key = $1",
+    )
+    .bind(key.as_str())
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| {
+        Ok(SourceMatch {
+            book_id: row.try_get("id")?,
+            slug: row.try_get("slug")?,
+            deleted: row.try_get("deleted")?,
+        })
+    })
+    .transpose()
 }
 
 /// One more row than a reply holds, so a cut can be reported.

@@ -151,6 +151,7 @@ async fn publish_route(
         Ok(Outcome::Replayed(found)) => Ok(internal_json(StatusCode::OK, &found)),
         Err(PublishError::SlugTaken) => Err(Failure::Catalog(CatalogCode::SlugTaken)),
         Err(PublishError::BookDeleted) => Err(Failure::InvalidTransition),
+        Err(PublishError::SourceTaken) => Err(Failure::Conflict),
         Err(PublishError::ArtifactGone) => Err(refused()),
         Err(PublishError::Database(error)) => Err(error.into()),
         Err(PublishError::Disk(error)) => Err(error.into()),
