@@ -51,6 +51,9 @@ pub enum ReadError {
 #[derive(Debug, Clone)]
 pub struct Document {
     pub ruleset_hash: String,
+    /// The title and author the source gave.
+    pub title: Option<DisplayText>,
+    pub author: Option<DisplayText>,
     pub tree: SectionTree,
     /// In reading order, each once.
     pub blocks: Vec<Block>,
@@ -73,6 +76,15 @@ fn list<'a>(from: &'a Object, name: &'static str) -> Result<&'a [Value], ReadErr
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .ok_or(ReadError::Field(name))
+}
+
+/// A text, or `None` for `null`; any other type is an error.
+fn optional_text(from: &Object, name: &'static str) -> Result<Option<DisplayText>, ReadError> {
+    match from.get(name) {
+        Some(Value::String(text)) => Ok(Some(DisplayText::new(text))),
+        Some(Value::Null) => Ok(None),
+        _ => Err(ReadError::Field(name)),
+    }
 }
 
 fn unknown<T>(kind: &'static str, value: &str) -> Result<T, ReadError> {
@@ -287,8 +299,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, ReadError> {
         return Err(ReadError::TooMany);
     }
     check_placed(&tree, &blocks)?;
+    let hints = object(root.get("hints").ok_or(ReadError::Field("hints"))?, "hints")?;
     Ok(Document {
         ruleset_hash: text(root, "ruleset_hash")?.to_owned(),
+        title: optional_text(hints, "title")?,
+        author: optional_text(hints, "author")?,
         tree,
         blocks,
     })

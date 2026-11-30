@@ -149,8 +149,12 @@ fn prepare(root: &Path, request: Uuid, ruleset: &Ruleset) -> Result<Prepared, &'
     let composed = compose(&manifest, &rules, &mut load).map_err(|e| compose_code(&e))?;
     let facts = facts_of(&composed, &entities);
     let verdict = validate(&composed, &facts, manifest.hints.title.is_some());
-    let curated =
-        write(&composed, (&facts, &verdict), &ruleset.hash).map_err(|_| "document_too_deep")?;
+    let curated = write(
+        &composed,
+        (&facts, &verdict, &manifest.hints),
+        &ruleset.hash,
+    )
+    .map_err(|_| "document_too_deep")?;
     let doc_path = format!("docs/{request}/{}.json", curated.hash);
     save(&root.join(&doc_path), &curated.bytes).map_err(|()| "document_write_failed")?;
     Ok(Prepared {

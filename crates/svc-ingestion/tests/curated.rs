@@ -87,11 +87,19 @@ fn composed(chapter: &str) -> Result<Composed, Failure> {
     Ok(compose(&manifest, &rules, &mut load)?)
 }
 
+/// The title and author the source gave in these tests.
+fn hints() -> Hints {
+    Hints {
+        title: Some(DisplayText::new("বইয়ের নাম")),
+        author: None,
+    }
+}
+
 fn document(chapter: &str) -> Result<svc_ingestion::curated::Curated, Failure> {
     let done = composed(chapter)?;
     let facts = BookFacts::default();
     let verdict = validate(&done, &facts, true);
-    Ok(write(&done, (&facts, &verdict), "rulesethash")?)
+    Ok(write(&done, (&facts, &verdict, &hints()), "rulesethash")?)
 }
 
 #[test]
@@ -165,9 +173,14 @@ fn a_document_reads_back_to_the_tree_and_blocks_it_was_written_from() -> Result<
     let done = composed("প্রথম")?;
     let facts = BookFacts::default();
     let verdict = validate(&done, &facts, true);
-    let written = write(&done, (&facts, &verdict), "rulesethash")?;
+    let written = write(&done, (&facts, &verdict, &hints()), "rulesethash")?;
     let doc = read(&written.bytes)?;
     assert_eq!(doc.ruleset_hash, "rulesethash");
+    assert_eq!(
+        doc.title.as_ref().map(DisplayText::as_str),
+        Some("বইয়ের নাম")
+    );
+    assert_eq!(doc.author, None);
     assert_eq!(doc.tree.toc, done.tree.toc);
     assert_eq!(doc.tree.front, done.tree.front);
     assert_same_structure(&doc, &done);

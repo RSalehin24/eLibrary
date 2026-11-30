@@ -2,6 +2,7 @@
 //! decided, as deterministic JSON. The same inputs give the same bytes and so the same hash;
 //! the EPUB, preview and cover are derived from it.
 
+use domain_classify::Hints;
 use domain_compose::{BookFacts, Composed, Validation};
 use domain_document::{Block, BlockKind, Node};
 use domain_entities::Found;
@@ -177,6 +178,14 @@ fn validation(validation: &Validation) -> Value {
     json!({ "status": format!("{:?}", validation.status), "findings": findings })
 }
 
+/// The title and author the source gave (`null` when it gave none).
+fn hints_json(hints: &Hints) -> Value {
+    json!({
+        "title": hints.title.as_ref().map(domain_text::DisplayText::as_str),
+        "author": hints.author.as_ref().map(domain_text::DisplayText::as_str),
+    })
+}
+
 fn completeness(c: &domain_compose::Completeness) -> Value {
     json!({
         "expected": c.expected,
@@ -192,7 +201,7 @@ fn completeness(c: &domain_compose::Completeness) -> Value {
 /// [`CuratedError::TooDeep`] when the tree is deeper than the writer allows.
 pub fn write(
     composed: &Composed,
-    (facts_of, verdict): (&BookFacts, &Validation),
+    (facts_of, verdict, hints): (&BookFacts, &Validation, &Hints),
     ruleset_hash: &str,
 ) -> Result<Curated, CuratedError> {
     let body: Result<Vec<Value>, CuratedError> =
@@ -210,6 +219,7 @@ pub fn write(
         "version": VERSION,
         "ruleset_hash": ruleset_hash,
         "toc": format!("{:?}", composed.tree.toc),
+        "hints": hints_json(hints),
         "front": front(composed),
         "body": body?,
         "back": back?,
