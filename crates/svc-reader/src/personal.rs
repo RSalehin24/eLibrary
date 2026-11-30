@@ -388,3 +388,22 @@ pub async fn export_bookmarks(
     .fetch_all(connection)
     .await
 }
+
+/// The slug of each book's newest live copy, for the books named.
+///
+/// # Errors
+/// The database refused.
+pub async fn slugs_of(
+    connection: &mut PgConnection,
+    books: &[Uuid],
+) -> Result<std::collections::BTreeMap<Uuid, String>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select distinct on (book_id) book_id, slug from reading_copies
+         where book_id = any($1) and state <> 'withdrawn'
+         order by book_id, (state = 'ready') desc, created_at desc",
+    )
+    .bind(books)
+    .fetch_all(connection)
+    .await?;
+    Ok(rows.into_iter().collect())
+}

@@ -400,3 +400,65 @@ async fn a_highlight_is_deleted_once_and_the_book_limit_holds() -> Result<(), Fa
     assert_eq!(over.code().as_deref(), Some("limit_exceeded"));
     finish(world)
 }
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn notes_are_listed_across_books_newest_first_and_paged() -> Result<(), Failure> {
+    let world = setup().await?;
+    call(&world, ADD_HIGHLIGHT, &highlight("blue", Some("এক"))).await?;
+    call(&world, ADD_HIGHLIGHT, &highlight("pink", Some("দুই"))).await?;
+    let notes = ("GET", "/api/reader/me/notes?limit=1");
+    let first = send(&world.app, notes, SIGNED_IN).await?;
+    assert_eq!(first.json().pointer("/items/0/note"), Some(&json!("দুই")));
+    assert_eq!(
+        first.json().pointer("/items/0/slug"),
+        Some(&json!("pather-panchali"))
+    );
+    let next = first
+        .json()
+        .get("next")
+        .and_then(Value::as_str)
+        .ok_or("no next")?
+        .to_owned();
+    let second_path = format!("/api/reader/me/notes?limit=1&after={next}");
+    let second = send(&world.app, ("GET", &second_path), SIGNED_IN).await?;
+    assert_eq!(second.json().pointer("/items/0/note"), Some(&json!("এক")));
+    assert_eq!(second.json().get("next"), Some(&Value::Null));
+    let bad = send(&world.app, ("GET", "/api/reader/me/notes?foo=1"), SIGNED_IN).await?;
+    assert_eq!(bad.code().as_deref(), Some("validation_failed"));
+    finish(world)
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn annotations_export_as_markdown_and_json() -> Result<(), Failure> {
+    let world = setup().await?;
+    call(&world, ADD_HIGHLIGHT, &highlight("blue", Some("নোট"))).await?;
+    let md = send(
+        &world.app,
+        ("GET", "/api/reader/me/annotations/export?format=md"),
+        SIGNED_IN,
+    )
+    .await?;
+    let text = String::from_utf8(md.bytes.clone())?;
+    assert!(text.contains("## pather-panchali"), "{text}");
+    assert!(text.contains("- [blue] \"লেখা\""), "{text}");
+    assert!(text.contains("  > নোট"), "{text}");
+    let kind = md.headers.get("content-type").and_then(|v| v.to_str().ok());
+    assert_eq!(kind, Some("text/markdown; charset=utf-8"));
+    let json_export = send(
+        &world.app,
+        ("GET", "/api/reader/me/annotations/export"),
+        SIGNED_IN,
+    )
+    .await?;
+    assert_eq!(json_export.json().as_array().map(Vec::len), Some(1));
+    let bad = send(
+        &world.app,
+        ("GET", "/api/reader/me/annotations/export?format=pdf"),
+        SIGNED_IN,
+    )
+    .await?;
+    assert_eq!(bad.code().as_deref(), Some("validation_failed"));
+    finish(world)
+}

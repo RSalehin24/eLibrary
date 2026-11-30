@@ -20,8 +20,8 @@ use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::internal::copies_route;
 use crate::package_store::PackageStore;
 use crate::personal_routes::{
-    delete_bookmark_route, delete_highlight_route, edit_highlight_route, export_route,
-    preferences_route, progress_route, save_preferences_route,
+    annotations_export_route, delete_bookmark_route, delete_highlight_route, edit_highlight_route,
+    export_route, notes_route, preferences_route, progress_route, save_preferences_route,
 };
 use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
@@ -48,6 +48,14 @@ pub struct SignedIn {
 /// The routes under `/api/reader`, ready to merge into the service router.
 pub fn routes(signed: SignedIn) -> Router {
     Router::new()
+        .merge(book_routes())
+        .merge(own_data_routes())
+        .with_state(Arc::new(signed))
+}
+
+/// Opening a book and what is kept while reading it (the ticket-gated routes).
+fn book_routes() -> Router<Arc<SignedIn>> {
+    Router::new()
         .route("/api/reader/books/{slug}/copy", get(copy_route))
         .route("/api/reader/books/{slug}/open", post(open_route))
         .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
@@ -64,9 +72,20 @@ pub fn routes(signed: SignedIn) -> Router {
             "/api/reader/books/{slug}/highlights",
             get(highlights_route).post(create_highlight_route),
         )
+}
+
+/// The routes over the user's own data that need the session only.
+fn own_data_routes() -> Router<Arc<SignedIn>> {
+    Router::new()
         .route(
             "/api/reader/highlights/{id}",
             patch(edit_highlight_route).delete(delete_highlight_route),
+        )
+        .route("/api/reader/bookmarks/{id}", delete(delete_bookmark_route))
+        .route("/api/reader/me/notes", get(notes_route))
+        .route(
+            "/api/reader/me/annotations/export",
+            get(annotations_export_route),
         )
         .route("/api/reader/me/progress", get(progress_route))
         .route("/api/reader/me/export", get(export_route))
@@ -74,8 +93,6 @@ pub fn routes(signed: SignedIn) -> Router {
             "/api/reader/me/preferences",
             get(preferences_route).put(save_preferences_route),
         )
-        .route("/api/reader/bookmarks/{id}", delete(delete_bookmark_route))
-        .with_state(Arc::new(signed))
 }
 
 /// The service that sent a valid service token addressed to the reader.

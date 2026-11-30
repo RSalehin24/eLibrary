@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, Request, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -212,4 +213,93 @@ pub(crate) async fn delete_highlight_route(
     } else {
         Err(Failure::NotFound)
     }
+}
+
+#[derive(Serialize)]
+struct NotesPage {
+    items: Vec<highlights::Note>,
+    next: Option<String>,
+}
+
+/// `GET /api/reader/me/notes`: the user's highlights and notes across books, most recently
+/// changed first; `after` and `limit` as the other paged lists. Orphaned anchors are listed.
+pub(crate) async fn notes_route(
+    State(signed): State<Arc<SignedIn>>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let user = viewer(&headers, &signed)?;
+    let Paging { after, limit } = parse_paging(raw.as_deref())?;
+    let mut transaction = scoped(&signed.pool, user).await?;
+    let mut items = highlights::notes(&mut transaction, user, (after, limit + 1)).await?;
+    transaction.commit().await?;
+    let keep = usize::try_from(limit).unwrap_or(0);
+    let more = items.len() > keep;
+    items.truncate(keep);
+    let next = more
+        .then(|| {
+            items
+                .last()
+                .map(|n| format!("{}_{}", n.updated_micros, n.id))
+        })
+        .flatten();
+    Ok(private_json(StatusCode::OK, &NotesPage { items, next }))
+}
+
+/// `?format=md` or `?format=json` (the default); anything else is `validation_failed`.
+fn export_format(raw: Option<&str>) -> Result<bool, Failure> {
+    let mut markdown = false;
+    for pair in raw.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
+        match pair {
+            "format=md" => markdown = true,
+            "format=json" => markdown = false,
+            _ => return Err(Failure::Invalid("format")),
+        }
+    }
+    Ok(markdown)
+}
+
+/// `GET /api/reader/me/annotations/export?format=md|json`: all the user's highlights and notes
+/// as a download.
+pub(crate) async fn annotations_export_route(
+    State(signed): State<Arc<SignedIn>>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let user = viewer(&headers, &signed)?;
+    let markdown = export_format(raw.as_deref())?;
+    let mut transaction = scoped(&signed.pool, user).await?;
+    let items = highlights::export(&mut transaction, user).await?;
+    let slugs = personal::slugs_of(
+        &mut transaction,
+        &items.iter().map(|i| i.book_id).collect::<Vec<_>>(),
+    )
+    .await?;
+    transaction.commit().await?;
+    if !markdown {
+        return Ok(download(
+            private_json(StatusCode::OK, &items),
+            ("application/json", "annotations.json"),
+        ));
+    }
+    let named: Vec<(Option<String>, highlights::Exported)> = items
+        .into_iter()
+        .map(|item| (slugs.get(&item.book_id).cloned(), item))
+        .collect();
+    let text = highlights::markdown(&named);
+    let response = (StatusCode::OK, text).into_response();
+    Ok(download(
+        response,
+        ("text/markdown; charset=utf-8", "annotations.md"),
+    ))
+}
+
+fn download(mut response: Response, (kind, file): (&'static str, &'static str)) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    let disposition = format!("attachment; filename=\"{file}\"");
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        headers.insert(CONTENT_DISPOSITION, value);
+    }
+    response
 }

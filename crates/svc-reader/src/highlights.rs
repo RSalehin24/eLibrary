@@ -291,3 +291,105 @@ pub async fn export(
         .fetch_all(connection)
         .await
 }
+
+/// One entry of the notes list: a highlight with the book's slug for the deep link.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+pub struct Note {
+    pub id: Uuid,
+    pub book_id: Uuid,
+    /// The slug of the book's newest live copy; `None` when the book has none now.
+    pub slug: Option<String>,
+    pub anchor: Value,
+    pub anchor_state: String,
+    pub color: String,
+    pub kind: String,
+    pub note: Option<String>,
+    pub revision: i64,
+    /// Microseconds since the epoch; the paging cursor is built from it.
+    pub updated_micros: i64,
+}
+
+/// The user's highlights across books, most recently changed first, after the cursor
+/// `(micros, id)`; orphaned anchors are listed too.
+///
+/// # Errors
+/// The database refused.
+pub async fn notes(
+    connection: &mut PgConnection,
+    user: Uuid,
+    (after, limit): (Option<(i64, Uuid)>, i64),
+) -> Result<Vec<Note>, sqlx::Error> {
+    let (micros, id) = after.unwrap_or((i64::MAX, Uuid::max()));
+    sqlx::query_as(
+        "select h.id, h.book_id, c.slug, h.anchor, h.anchor_state, h.color, h.kind, h.note, h.revision,
+                (extract(epoch from h.updated_at) * 1000000)::bigint as updated_micros
+         from highlights h
+         left join lateral (select slug from reading_copies
+                            where book_id = h.book_id and state <> 'withdrawn'
+                            order by (state = 'ready') desc, created_at desc limit 1) c on true
+         where h.user_id = $1
+           and ((extract(epoch from h.updated_at) * 1000000)::bigint, h.id) < ($2, $3)
+         order by h.updated_at desc, h.id desc
+         limit $4",
+    )
+    .bind(user)
+    .bind(micros)
+    .bind(id)
+    .bind(limit)
+    .fetch_all(connection)
+    .await
+}
+
+/// The export as Markdown: one section per book, one bullet per highlight with its colour, the
+/// quoted text and the note. Books are named by slug, or by id when the book has no live copy.
+/// The items come grouped by book, as [`export`] orders them.
+#[must_use]
+pub fn markdown(items: &[(Option<String>, Exported)]) -> String {
+    let body: String = items
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| section(index.checked_sub(1).and_then(|i| items.get(i)), entry))
+        .collect();
+    format!("# Highlights and notes\n{body}")
+}
+
+/// One item's text: a heading when its book differs from the previous item's, then its bullet.
+fn section(
+    previous: Option<&(Option<String>, Exported)>,
+    (slug, item): &(Option<String>, Exported),
+) -> String {
+    let same_book = previous.is_some_and(|(_, before)| before.book_id == item.book_id);
+    let name = slug.clone().unwrap_or_else(|| item.book_id.to_string());
+    let heading = if same_book {
+        String::new()
+    } else {
+        ["\n## ", name.as_str(), "\n\n"].concat()
+    };
+    [heading, bullet(item)].concat()
+}
+
+fn bullet(item: &Exported) -> String {
+    let highlight = &item.highlight;
+    let exact = highlight
+        .anchor
+        .pointer("/quote/exact")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .replace('\n', " ");
+    let note: String = highlight
+        .note
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .map(|text| ["  > ", text, "\n"].concat())
+        .collect();
+    [
+        "- [",
+        highlight.color.as_str(),
+        "] \"",
+        exact.as_str(),
+        "\"\n",
+        note.as_str(),
+    ]
+    .concat()
+}
