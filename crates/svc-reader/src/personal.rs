@@ -22,10 +22,16 @@ pub async fn scoped(
     user: Uuid,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    sqlx::query("select set_config('app.user_id', $1, true)")
-        .bind(user.to_string())
-        .execute(&mut *transaction)
-        .await?;
+    // why: a deleted account (D-138) gets no scope, so row-level security shows it nothing and
+    // refuses every write: the tombstone fails closed even if a session were still alive.
+    sqlx::query(
+        "select set_config('app.user_id',
+            case when exists (select 1 from reader_users where user_id = $1 and deleted_at is not null)
+                 then '' else $1::text end, true)",
+    )
+    .bind(user)
+    .execute(&mut *transaction)
+    .await?;
     Ok(transaction)
 }
 

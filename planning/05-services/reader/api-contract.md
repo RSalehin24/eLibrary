@@ -9,10 +9,10 @@ Endpoints are owned by [07-contracts/http/reader.md](../../07-contracts/http/rea
 | Class | Needs | Notes |
 |---|---|---|
 | `open`, `copy` | session + scope `read` (`preview` is a separate scope, D-41) | `open` asks identity to decide and mint; a shelf entry grants nothing; non-published or deleted is `not_found` |
-| `tickets/{ticket_id}/book`, `/search` | session + `read` + `X-Reader-Ticket` header | `{ticket_id}` is a non-secret handle; the secret travels only in the header; identity verifies on every call |
+| `tickets/{ticket_id}/book`, `/search` | session + `read` + `X-Reader-Ticket` header | `{ticket_id}` is a non-secret handle; the secret travels only in the header, whose value is `<ticket_id>.<secret>` (D-136); identity verifies on every call |
 | progress, bookmark and highlight create and read | session + `read` + ticket | owner from the verified header, never from the body |
 | bookmark and highlight delete or edit by id, `/me/*` | session | needs no book access, so a user who lost access can still manage and export their data |
-| internal | service token | `GET /internal/copies` (drift listing), erase route **OPEN (O-1)** |
+| internal | service token | `GET /internal/copies` (drift listing); no erase route (D-138) |
 
 ## Rules honoured
 
@@ -27,4 +27,4 @@ Endpoints are owned by [07-contracts/http/reader.md](../../07-contracts/http/rea
 
 ## Open items
 
-- O-1: the erase route is replaced by an event if `user.deleted` is added.
+- O-1 (answered, D-138): the erase route is replaced by the `user.deleted` event.

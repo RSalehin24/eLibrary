@@ -17,6 +17,8 @@ const PAGE_LIMIT: u32 = 100;
 const MAX_PAGES: usize = 20;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const SOURCE: &str = "catalog";
+/// The cursor name of identity's feed (`event_cursors.source`).
+pub(crate) const IDENTITY: &str = "identity";
 
 /// What a pull needs: the database, the signed caller and catalog's base URL.
 #[derive(Clone, Copy)]
@@ -48,17 +50,17 @@ pub enum PullError {
 }
 
 #[derive(Deserialize)]
-struct Page {
-    events: Vec<Event>,
-    next: i64,
+pub(crate) struct Page {
+    pub(crate) events: Vec<Event>,
+    pub(crate) next: i64,
 }
 
 #[derive(Deserialize)]
-struct Event {
+pub(crate) struct Event {
     #[serde(rename = "type")]
-    kind: String,
-    v: i64,
-    payload: Value,
+    pub(crate) kind: String,
+    pub(crate) v: i64,
+    pub(crate) payload: Value,
 }
 
 /// Reads one page after the stored cursor and applies it.
@@ -66,14 +68,14 @@ struct Event {
 /// # Errors
 /// [`PullError`] when catalog fails or answers badly, or the database fails.
 pub async fn pull_once(hub: Hub<'_>, now: Instant) -> Result<PullReport, PullError> {
-    let cursor = stored_cursor(hub.pool).await?;
-    let page = fetch(hub, (cursor, now)).await?;
+    let cursor = stored_cursor(hub.pool, SOURCE).await?;
+    let page = fetch(hub.caller, (hub.catalog_base, SOURCE), (cursor, now)).await?;
     let mut transaction = hub.pool.begin().await?;
     let mut changed = 0;
     for event in &page.events {
         changed += usize::from(apply_event(&mut transaction, now, event).await?);
     }
-    let cursor = advance(&mut transaction, now, page.next).await?;
+    let cursor = advance(&mut transaction, (SOURCE, now), page.next).await?;
     transaction.commit().await?;
     Ok(PullReport { changed, cursor })
 }
@@ -99,7 +101,7 @@ pub async fn pull_all(hub: Hub<'_>, now: Instant) -> Result<usize, PullError> {
     let mut pages = 0;
     let mut more = true;
     while more && pages < MAX_PAGES {
-        let before = stored_cursor(hub.pool).await?;
+        let before = stored_cursor(hub.pool, SOURCE).await?;
         let report = pull_once(hub, now).await?;
         total += report.changed;
         more = report.cursor > before;
@@ -108,26 +110,27 @@ pub async fn pull_all(hub: Hub<'_>, now: Instant) -> Result<usize, PullError> {
     Ok(total)
 }
 
-async fn stored_cursor(pool: &PgPool) -> Result<i64, PullError> {
+pub(crate) async fn stored_cursor(pool: &PgPool, source: &str) -> Result<i64, PullError> {
     let found: Option<i64> =
         sqlx::query_scalar("select cursor from event_cursors where source = $1")
-            .bind(SOURCE)
+            .bind(source)
             .fetch_optional(pool)
             .await?;
     Ok(found.unwrap_or(0))
 }
 
-async fn fetch(hub: Hub<'_>, (cursor, now): (i64, Instant)) -> Result<Page, PullError> {
-    let url = format!(
-        "{}/internal/events?after={cursor}&limit={PAGE_LIMIT}",
-        hub.catalog_base
-    );
-    let reply = hub
-        .caller
+/// One page of `source`'s feed at `base`, after `cursor`.
+pub(crate) async fn fetch(
+    caller: &Caller,
+    (base, source): (&str, &str),
+    (cursor, now): (i64, Instant),
+) -> Result<Page, PullError> {
+    let url = format!("{base}/internal/events?after={cursor}&limit={PAGE_LIMIT}");
+    let reply = caller
         .call(SignedCall {
             method: axum::http::Method::GET,
             url: &url,
-            callee: SOURCE,
+            callee: source,
             timeout: CALL_TIMEOUT,
             now,
             body: None,
@@ -141,9 +144,9 @@ async fn fetch(hub: Hub<'_>, (cursor, now): (i64, Instant)) -> Result<Page, Pull
 }
 
 /// Stores the cursor, never moving it backwards; returns the stored value.
-async fn advance(
+pub(crate) async fn advance(
     connection: &mut sqlx::PgConnection,
-    now: Instant,
+    (source, now): (&str, Instant),
     next: i64,
 ) -> Result<i64, PullError> {
     let stored: i64 = sqlx::query_scalar(
@@ -152,7 +155,7 @@ async fn advance(
              set cursor = greatest(event_cursors.cursor, excluded.cursor), updated_at = excluded.updated_at
          returning cursor",
     )
-    .bind(SOURCE)
+    .bind(source)
     .bind(next)
     .bind(now.to_offset_date_time())
     .fetch_one(connection)

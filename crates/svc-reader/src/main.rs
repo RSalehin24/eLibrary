@@ -27,13 +27,14 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
         clock: Box::new(SystemClock),
         identity: IdentityLink {
             caller: Caller::new(config.issuer.clone()),
-            base: config.identity_base,
+            base: config.identity_base.clone(),
         },
     };
     let loops = Loops {
         pool,
         caller: Caller::new(config.issuer),
         catalog_base: config.catalog_base,
+        identity_base: config.identity_base,
         packages: config.packages,
     };
     tokio::spawn(runner::run(loops));

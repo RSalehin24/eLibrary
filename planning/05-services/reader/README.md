@@ -65,7 +65,7 @@ No EPUB file or per-chapter route (REQ-RDR-008); no scraping or building; no sco
 
 | # | Item |
 |---|---|
-| O-1 | `user.deleted` event or `POST /internal/users/{id}/erase` for erasure of reader data; **OPEN** |
+| O-1 | answered D-138: the reader consumes `user.deleted` (and the status events); no erase route |
 | C-4 | Notes are a field of a highlight (kept in the contract); **OPEN** |
 | sanitizer | CSS policy (publisher styles) in [reading copy](reading-copy.md) is a proposal |
 

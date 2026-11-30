@@ -62,7 +62,16 @@ One register per `(user, book)`: a write applies iff `new.revision > stored.revi
 | `book.published` | enqueue copy build unless a Ready copy exists for the key |
 | `book.version_changed` (`replaced`) | enqueue build; after Ready, run re-anchoring (D-46) |
 | `book.unpublished` | mark copies Withdrawn; unknown book is a no-op |
-| `user.disabled`, `grant.changed` | drop cached decisions; keep the highest `grant_version` |
-| `user.deleted` | **OPEN (O-1)** erase the user's reader data |
+| `user.disabled`, `grant.changed` | set the account flag in `reader_users` (see "Account events as built"); keep the highest `grant_version` |
+| `user.deleted` | erase the user's reading data and tombstone the account (D-138; see "Account events as built") |
 
 A lost cursor resynchronizes from `GET /internal/books`; startup rebuilds missing copies.
+
+## Account events as built (2026-12-01, D-136 to D-138)
+
+**Ticket header.** `POST /books/{slug}/open` answers `ticket` as `<ticket_id>.<secret>` (and still `ticket_id` apart); `GET /tickets/{ticket_id}/book` reads `X-Reader-Ticket` in that form through `reading::ticket_header`, the one parser the other ticket-gated routes will use. A bare secret, a bad id, an empty secret or an id that differs from the path is `403 ticket_invalid` before identity is asked.
+
+**Startup resync (D-137).** `resync.rs`: `resync(hub, now)` pages through catalog's `GET /internal/books` (500 a page, at most 500 pages), queues a build for every listed (book, version) through the same `Published` handler the events use (the listing carries `version_id` and `epub_sha256`, so a resynced copy is verified like any other), and only after the whole listing was read withdraws live copies that are not listed. A failing or endless listing withdraws nothing. The runner repeats it each round until it succeeds once. 4 database tests (`tests/resync.rs`).
+
+**Identity events (D-138).** `identity_events.rs` pulls identity's `GET /internal/events` with its own cursor (`event_cursors.source = 'identity'`), one page per transaction like catalog's. Migration 0006 `reader_users (user_id, active, grant_version, deleted_at, updated_at)`: `user.disabled` sets `active = false` and the grant version; `grant.changed` with a higher grant version sets `active = true` (identity raises the version when it re-enables an account); a change with an older version is stale; the flag is information for operators and never grants anything, identity decides every read. `user.deleted` writes the tombstone (`deleted_at`) and deletes the user's rows in `progress`, `bookmarks` and `preferences` in the same transaction (`PERSONAL_TABLES`; a test fails when a table with a `user_id` column is neither listed nor named as kept: `opens`, whose insert-only audit rows stay until their one-year retention ends, and `reader_users`); a replay and any later event for a tombstoned account change nothing. `personal::scoped` gives a tombstoned account no `app.user_id`, so row-level security shows it nothing and refuses every write (fails closed even if a session were still alive). Highlights, when built, must join `PERSONAL_TABLES`. 5 database tests (`tests/identity_events.rs`, the personal tables checked as the restricted role). There is no erase route.
+

@@ -73,7 +73,10 @@ fn refusal(status: StatusCode, code: &str, reason: Option<&str>) -> (StatusCode,
 
 fn with_ticket() -> Asker<'static> {
     Asker {
-        extra: &[("x-reader-ticket", "secret-ticket")],
+        extra: &[(
+            "x-reader-ticket",
+            "00000000-0000-7000-8000-0000000000d1.secret-ticket",
+        )],
         ..SIGNED_IN
     }
 }
@@ -104,7 +107,10 @@ async fn open_mints_a_ticket_for_the_ready_copy() -> Result<(), Failure> {
     let answered = send(&world.app, OPEN, SIGNED_IN).await?;
     assert_eq!(answered.status, StatusCode::OK);
     let body = answered.json();
-    assert_eq!(text(&body, "/ticket").as_deref(), Some("secret-ticket"));
+    assert_eq!(
+        text(&body, "/ticket").as_deref(),
+        Some("00000000-0000-7000-8000-0000000000d1.secret-ticket")
+    );
     assert_eq!(text(&body, "/ticket_id").as_deref(), Some(TICKET));
     assert_eq!(
         text(&body, "/expires_at").as_deref(),
@@ -450,6 +456,44 @@ async fn the_audit_table_is_insert_only() -> Result<(), Failure> {
     let delete = sqlx::query("delete from opens").execute(&world.pool).await;
     assert!(update.is_err() && delete.is_err());
     assert_eq!(rows(&world.pool).await?.len(), 1);
+    std::fs::remove_dir_all(world.dir)?;
+    Ok(())
+}
+
+type Header = &'static [(&'static str, &'static str)];
+
+async fn assert_invalid_ticket(world: &Setup, extra: Header) -> Result<(), Failure> {
+    let asker = Asker { extra, ..SIGNED_IN };
+    let answered = send(&world.app, ("GET", BOOK_PATH), asker).await?;
+    assert_refused(&answered, (StatusCode::FORBIDDEN, "ticket_invalid"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_header_that_is_not_id_dot_secret_or_names_another_ticket_is_invalid()
+-> Result<(), Failure> {
+    let world = setup().await?;
+    send(&world.app, OPEN, SIGNED_IN).await?;
+    assert_invalid_ticket(&world, &[("x-reader-ticket", "secret-ticket")]).await?;
+    assert_invalid_ticket(
+        &world,
+        &[("x-reader-ticket", "00000000-0000-7000-8000-0000000000d1.")],
+    )
+    .await?;
+    assert_invalid_ticket(&world, &[("x-reader-ticket", "x.y")]).await?;
+    assert_invalid_ticket(
+        &world,
+        &[(
+            "x-reader-ticket",
+            "00000000-0000-7000-8000-0000000000d2.secret-ticket",
+        )],
+    )
+    .await?;
+    assert!(
+        world.stub.asked("verify").is_empty(),
+        "identity is never asked"
+    );
     std::fs::remove_dir_all(world.dir)?;
     Ok(())
 }

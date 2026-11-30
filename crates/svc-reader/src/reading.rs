@@ -147,7 +147,7 @@ async fn opened(attempt: &Attempt<'_>, minted: Minted, slug: String) -> Result<O
     .fetch_one(pool)
     .await?;
     Ok(Opened {
-        ticket: minted.ticket,
+        ticket: format!("{}.{}", minted.ticket_id, minted.ticket),
         ticket_id: minted.ticket_id,
         expires_at: rfc3339(pool, minted.expires_at).await?,
         version_id: attempt.version,
@@ -177,6 +177,22 @@ async fn rfc3339(pool: &PgPool, unix_seconds: i64) -> Result<String, sqlx::Error
     .await
 }
 
+/// The `X-Reader-Ticket` header, `<ticket_id>.<secret>` (D-136): the handle and the secret.
+/// Anything else, a bare secret included, is `ticket_invalid`.
+pub(crate) fn ticket_header(headers: &HeaderMap) -> Result<(Uuid, &str), Failure> {
+    let invalid = || Failure::Reader(ReaderCode::TicketInvalid);
+    let value = headers
+        .get(TICKET_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(invalid)?;
+    let (id, secret) = value.split_once('.').ok_or_else(invalid)?;
+    let id = Uuid::parse_str(id).map_err(|_| invalid())?;
+    if secret.is_empty() {
+        return Err(invalid());
+    }
+    Ok((id, secret))
+}
+
 /// `GET /api/reader/tickets/{ticket_id}/book`: the whole book against a verified ticket.
 pub(crate) async fn book_route(
     State(signed): Shared,
@@ -184,10 +200,10 @@ pub(crate) async fn book_route(
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     let user = viewer(&headers, &signed)?;
-    let secret = headers
-        .get(TICKET_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(Failure::Reader(ReaderCode::TicketInvalid))?;
+    let (header_id, secret) = ticket_header(&headers)?;
+    if header_id != ticket_id {
+        return Err(Failure::Reader(ReaderCode::TicketInvalid));
+    }
     let (book, version) = ticket_target(&signed.pool, (ticket_id, user)).await?;
     let attempt = Attempt {
         signed: &signed,

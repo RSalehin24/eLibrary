@@ -8,7 +8,7 @@ Ticket flow: `open` asks identity to decide (`read` scope, publication state, re
 
 ## Public API (`/api/reader`) - 19 routes
 
-"+ ticket" means the `X-Reader-Ticket` header is required in addition to the session (REQ-RDR-016). Rows owned by the user are readable and writable only by that user (user id from the verified header plus row-level policy).
+"+ ticket" means the `X-Reader-Ticket` header is required in addition to the session (REQ-RDR-016). Its value is `<ticket_id>.<secret>` (D-136): `open` returns the ticket in that form, the reader splits it at the first dot and gives both parts to identity's `verify`; a value without a dot, with a bad id, an empty secret, or an id other than the path's `{ticket_id}` is `403 ticket_invalid` and identity is not asked. Rows owned by the user are readable and writable only by that user (user id from the verified header plus row-level policy).
 
 ### Opening and the book
 
@@ -59,6 +59,6 @@ Notes are modelled as the optional `note` text of a highlight; a separate free-s
 | Method | Path | Caller | Purpose |
 |---|---|---|---|
 | GET | `/internal/copies` | catalog, ops checks | `{book_id, version_id, state}` keyset listing for the drift reconciliation (reader copies against catalog published versions) |
-| POST | `/internal/users/{id}/erase` | identity | erase all reader data of a deleted user; **OPEN (O-1): depends on whether a `user.deleted` event is added; if it is, this route is replaced by the event** |
+| (none) | no erase route | | D-138: the reader reads identity's `user.deleted` event instead (`state-machines.md`, "Account events as built") |
 
 Also on the internal port: `GET /internal/health`, `GET /internal/ready`, `GET /internal/contract`. The reader exposes no event outbox; it consumes `book.published`, `book.unpublished`, `book.version_changed` (catalog) and `user.disabled`, `grant.changed` (identity) from stored cursors and rebuilds missing copies on startup.

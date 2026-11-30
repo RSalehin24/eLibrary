@@ -37,11 +37,7 @@ Status: DRAFT (pull-based outbox, no broker; [ADR-0022](../../04-architecture/ad
 
 `notify` and `reader` emit no events; the gateway neither emits nor consumes any. The ingestion console stream (`request.changed`, `job.progress`, `sync.changed`, `credential.changed`, `automation.changed`) is SSE for display and is specified in the [ingestion API](../http/ingestion.md).
 
-### Proposed (not decided)
-
-| Event | Producer | Consumers | Payload | Status |
-|---|---|---|---|---|
-| `user.deleted` | identity | reader, catalog | `user_id` | **OPEN (O-1)**: account deletion must make reader (progress, annotations) and catalog (shelf, saved filters) erase user-owned data. Until decided, reader declares `POST /internal/users/{id}/erase` ([reader](../http/reader.md)) |
+`user.deleted` (identity; consumers reader, catalog; payload `user_id`; D-138): account deletion makes the reader erase progress, bookmarks and preferences and tombstone the account (idempotent on `user_id`); catalog's shelf and saved filters follow the same event (not built).
 
 Rule: a new event or consumer needs a row here and, when it changes state in the consumer, an idempotency key definition (usually the event `id`, `version_id` or `grant_version`).
 
