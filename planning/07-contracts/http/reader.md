@@ -37,7 +37,7 @@ Anchor shape used everywhere: `{section_id, offset, quote?: {exact, prefix, suff
 | POST | `/books/{slug}/bookmarks` | read + ticket | `{anchor, label?}`; the same bookmark twice returns the existing one with `created: false` (200), never a 500 | `limit_exceeded` |
 | DELETE | `/bookmarks/{id}` | session | delete own; needs no book access | `not_found` |
 | GET | `/books/{slug}/highlights` | read + ticket | own highlights and notes for the book | |
-| POST | `/books/{slug}/highlights` | read + ticket | `{anchor, color, kind: highlight|quote, note?}`; five colours defined once; note up to 10,000 chars; up to 5,000 per book | `limit_exceeded`, `validation_failed` |
+| POST | `/books/{slug}/highlights` | read + ticket | `{anchor, color, kind: highlight|quote, note?}`; five colours defined once (`yellow`, `green`, `blue`, `pink`, `purple`); note up to 10,000 chars; up to 5,000 per book | `limit_exceeded`, `validation_failed` |
 | PATCH | `/highlights/{id}` | session | edit colour, note, kind (`If-Match`) | `stale_revision`, `not_found` |
 | DELETE | `/highlights/{id}` | session | delete own | `not_found` |
 

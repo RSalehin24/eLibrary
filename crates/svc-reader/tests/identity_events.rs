@@ -109,7 +109,7 @@ async fn pool() -> Result<PgPool, Failure> {
     .execute(&pool)
     .await?;
     sqlx::query(
-        "grant select, insert, update, delete on progress, bookmarks, preferences to rls_probe",
+        "grant select, insert, update, delete on progress, bookmarks, preferences, highlights to rls_probe",
     )
     .execute(&pool)
     .await?;
@@ -139,8 +139,8 @@ async fn flag(pool: &PgPool, user: &str) -> Result<Option<(bool, i64, bool)>, Fa
 
 /// One row in every personal table for `user`.
 async fn keep_reading_data(pool: &PgPool, user: &str) -> Result<(), Failure> {
-    let id = Uuid::parse_str(user)?;
     let mut tx = as_user(pool, user).await?;
+    let id = Uuid::parse_str(user)?;
     sqlx::query(
         r#"insert into progress (user_id, book_id, version_id, section_id, "offset", percent, locator, revision, updated_at)
            values ($1, $2::uuid, $2::uuid, $2::uuid, 0, 10, 'l', 1, now())"#,
@@ -149,14 +149,7 @@ async fn keep_reading_data(pool: &PgPool, user: &str) -> Result<(), Failure> {
     .bind(BOOK)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "insert into bookmarks (id, user_id, book_id, anchor, anchored_version, anchor_state, created_at)
-         values (gen_random_uuid(), $1, $2::uuid, jsonb_build_object('section_id', $2::text, 'offset', 0), $2::uuid, 'placed', now())",
-    )
-    .bind(id)
-    .bind(BOOK)
-    .execute(&mut *tx)
-    .await?;
+    keep_marks(&mut tx, id).await?;
     sqlx::query(
         "insert into preferences (user_id, theme, font_family, size, line_height, margins, revision, updated_at)
          values ($1, 'dark', 'serif', 16, 1.5, 'normal', 1, now())",
@@ -165,6 +158,30 @@ async fn keep_reading_data(pool: &PgPool, user: &str) -> Result<(), Failure> {
     .execute(&mut *tx)
     .await?;
     Ok(tx.commit().await?)
+}
+
+/// A bookmark and a highlight of `user`.
+async fn keep_marks(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "insert into bookmarks (id, user_id, book_id, anchor, anchored_version, anchor_state, created_at)
+         values (gen_random_uuid(), $1, $2::uuid, jsonb_build_object('section_id', $2::text, 'offset', 0), $2::uuid, 'placed', now())",
+    )
+    .bind(id)
+    .bind(BOOK)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "insert into highlights (id, user_id, book_id, anchor, anchored_version, anchor_state, color, kind, revision, created_at, updated_at)
+         values (gen_random_uuid(), $1, $2::uuid, jsonb_build_object('section_id', $2::text, 'offset', 0, 'quote', jsonb_build_object('exact', 'x')), $2::uuid, 'placed', 'blue', 'highlight', 1, now(), now())",
+    )
+    .bind(id)
+    .bind(BOOK)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn rows_of(pool: &PgPool, user: &str) -> Result<i64, Failure> {
@@ -208,10 +225,10 @@ async fn a_deleted_account_loses_its_reading_data_and_nobody_elses() -> Result<(
     let pool = pool().await?;
     keep_reading_data(&pool, ALICE).await?;
     keep_reading_data(&pool, BOB).await?;
-    assert_eq!(rows_of(&pool, ALICE).await?, 3);
+    assert_eq!(rows_of(&pool, ALICE).await?, 4);
     assert_eq!(apply(&pool, &[deleted(1, ALICE)], 1).await?, 1);
     assert_eq!(rows_of(&pool, ALICE).await?, 0);
-    assert_eq!(rows_of(&pool, BOB).await?, 3);
+    assert_eq!(rows_of(&pool, BOB).await?, 4);
     assert_eq!(flag(&pool, ALICE).await?, Some((false, 0, true)));
     assert_eq!(flag(&pool, BOB).await?, None);
     Ok(())

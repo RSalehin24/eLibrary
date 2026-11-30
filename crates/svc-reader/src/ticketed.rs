@@ -12,6 +12,7 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::highlights::{self, NewHighlight, Placement};
 use crate::identity_link::{TicketCheck, Verified};
 use crate::personal::{self, Anchor, BookmarkError, NewBookmark, NewProgress, scoped};
 use crate::reading::{refusal, ticket_header, ticket_target};
@@ -73,7 +74,7 @@ async fn verify(signed: &SignedIn, check: TicketCheck<'_>, user: Uuid) -> Result
 /// The largest body of these routes (my choice, not in the limits table).
 const MAX_BODY: usize = 64 * 1024;
 
-async fn body_of(request: Request) -> Result<Bytes, Failure> {
+pub(crate) async fn body_of(request: Request) -> Result<Bytes, Failure> {
     axum::body::to_bytes(request.into_body(), MAX_BODY)
         .await
         .map_err(|_| Failure::Invalid("body"))
@@ -189,4 +190,47 @@ pub(crate) async fn create_bookmark_route(
         StatusCode::OK
     };
     Ok(private_json(status, &Created { bookmark, created }))
+}
+
+#[derive(Serialize)]
+struct Highlights {
+    items: Vec<highlights::Highlight>,
+}
+
+/// `GET /api/reader/books/{slug}/highlights`: the user's highlights and notes of the book.
+pub(crate) async fn highlights_route(
+    State(signed): State<Arc<SignedIn>>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let gate = gate(&signed, &headers, &slug).await?;
+    let mut transaction = scoped(&signed.pool, gate.user).await?;
+    let items = highlights::list(&mut transaction, (gate.user, gate.book)).await?;
+    transaction.commit().await?;
+    Ok(private_json(StatusCode::OK, &Highlights { items }))
+}
+
+/// `POST /api/reader/books/{slug}/highlights`: `{anchor (with a quote), color, kind, note?}`;
+/// `201` with the stored highlight, `422 limit_exceeded` at 5,000 per book.
+pub(crate) async fn create_highlight_route(
+    State(signed): State<Arc<SignedIn>>,
+    Path(slug): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let gate = gate(&signed, request.headers(), &slug).await?;
+    let body = body_of(request).await?;
+    let new: NewHighlight = serde_json::from_slice(&body).map_err(|_| Failure::Invalid("body"))?;
+    if let Some(field) = new.invalid_field() {
+        return Err(Failure::Invalid(field));
+    }
+    let place = Placement {
+        id: Uuid::now_v7(),
+        version: gate.version,
+        now: signed.clock.now(),
+    };
+    let mut transaction = scoped(&signed.pool, gate.user).await?;
+    let made = highlights::create(&mut transaction, (gate.user, gate.book), (&new, place)).await?;
+    transaction.commit().await?;
+    let stored = made.ok_or(Failure::LimitExceeded)?;
+    Ok(private_json(StatusCode::CREATED, &stored))
 }

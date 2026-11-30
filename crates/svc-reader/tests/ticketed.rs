@@ -20,6 +20,8 @@ const PROGRESS: (&str, &str) = ("GET", "/api/reader/books/pather-panchali/progre
 const PUT_PROGRESS: (&str, &str) = ("PUT", "/api/reader/books/pather-panchali/progress");
 const BOOKMARKS: (&str, &str) = ("GET", "/api/reader/books/pather-panchali/bookmarks");
 const ADD_BOOKMARK: (&str, &str) = ("POST", "/api/reader/books/pather-panchali/bookmarks");
+const HIGHLIGHTS: (&str, &str) = ("GET", "/api/reader/books/pather-panchali/highlights");
+const ADD_HIGHLIGHT: (&str, &str) = ("POST", "/api/reader/books/pather-panchali/highlights");
 const TICKET: &str = "00000000-0000-7000-8000-0000000000d1";
 const SECTION: &str = "00000000-0000-7000-8000-0000000000e1";
 const OTHER_USER: &str = "00000000-0000-7000-8000-0000000000a2";
@@ -227,5 +229,174 @@ async fn identity_decides_expiry_and_a_silent_identity_is_503() -> Result<(), Fa
         .fetch_one(&world.pool)
         .await?;
     assert_eq!(rows, 0);
+    finish(world)
+}
+
+fn highlight(color: &str, note: Option<&str>) -> String {
+    let anchor = json!({"section_id": SECTION, "offset": 3, "quote": {"exact": "লেখা", "prefix": "", "suffix": ""}});
+    json!({"anchor": anchor, "color": color, "kind": "highlight", "note": note}).to_string()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_highlight_is_created_listed_and_bad_ones_are_refused() -> Result<(), Failure> {
+    let world = setup().await?;
+    let made = call(&world, ADD_HIGHLIGHT, &highlight("blue", Some("নোট"))).await?;
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(made.json().get("revision"), Some(&json!(1)));
+    assert_eq!(made.json().get("note"), Some(&json!("নোট")));
+    let listed = call(&world, HIGHLIGHTS, "").await?;
+    assert_eq!(
+        listed
+            .json()
+            .pointer("/items")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_invalid(&world, ADD_HIGHLIGHT, &highlight("red", None)).await?;
+    assert_invalid(
+        &world,
+        ADD_HIGHLIGHT,
+        &highlight("blue", Some(&"x".repeat(10_001))),
+    )
+    .await?;
+    let no_quote = json!({"anchor": {"section_id": SECTION, "offset": 1}, "color": "blue", "kind": "highlight"}).to_string();
+    assert_invalid(&world, ADD_HIGHLIGHT, &no_quote).await?;
+    finish(world)
+}
+
+fn change(id: &str, revision: &str, body: &str) -> (String, String, String) {
+    (id.to_owned(), revision.to_owned(), body.to_owned())
+}
+
+async fn patch(
+    world: &Setup,
+    (id, revision, body): (String, String, String),
+) -> Result<Answered, Failure> {
+    let path = format!("/api/reader/highlights/{id}");
+    let asker = Asker {
+        extra: &[],
+        body: &body,
+        ..SIGNED_IN
+    };
+    let with_match = [("if-match", revision.as_str())];
+    send(
+        &world.app,
+        ("PATCH", &path),
+        Asker {
+            extra: &with_match,
+            ..asker
+        },
+    )
+    .await
+}
+
+async fn created_id(world: &Setup) -> Result<String, Failure> {
+    let made = call(world, ADD_HIGHLIGHT, &highlight("yellow", None)).await?;
+    Ok(made
+        .json()
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("no id")?
+        .to_owned())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn an_edit_needs_the_seen_revision_and_changes_only_what_it_names() -> Result<(), Failure> {
+    let world = setup().await?;
+    let id = created_id(&world).await?;
+    let done = patch(&world, change(&id, "1", r#"{"color":"pink","note":"নতুন"}"#)).await?;
+    assert_eq!(done.status, StatusCode::OK);
+    assert_eq!(done.json().get("revision"), Some(&json!(2)));
+    assert_eq!(
+        (done.json().get("color"), done.json().get("kind")),
+        (Some(&json!("pink")), Some(&json!("highlight")))
+    );
+    let stale = patch(&world, change(&id, "1", r#"{"color":"blue"}"#)).await?;
+    assert_eq!(
+        (stale.status, stale.code().as_deref()),
+        (StatusCode::PRECONDITION_FAILED, Some("stale_revision"))
+    );
+    let cleared = patch(&world, change(&id, "\"2\"", r#"{"note":null}"#)).await?;
+    assert_eq!(cleared.json().get("note"), Some(&Value::Null));
+    assert_eq!(cleared.json().get("color"), Some(&json!("pink")));
+    finish(world)
+}
+
+/// An edit that must be `validation_failed`.
+async fn assert_bad_edit(world: &Setup, id: &str, body: &str) -> Result<(), Failure> {
+    let refused = patch(world, change(id, "1", body)).await?;
+    assert_eq!(
+        refused.code().as_deref(),
+        Some("validation_failed"),
+        "{body}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn bad_edits_are_refused() -> Result<(), Failure> {
+    let world = setup().await?;
+    let id = created_id(&world).await?;
+    assert_bad_edit(&world, &id, "{}").await?;
+    assert_bad_edit(&world, &id, r#"{"color":"red"}"#).await?;
+    assert_bad_edit(&world, &id, r#"{"extra":1}"#).await?;
+    assert_bad_edit(&world, &id, r#"{"note":5}"#).await?;
+    let no_match = Asker {
+        body: r#"{"color":"blue"}"#,
+        ..SIGNED_IN
+    };
+    let path = format!("/api/reader/highlights/{id}");
+    let missing = send(&world.app, ("PATCH", &path), no_match).await?;
+    assert_eq!(
+        missing.code().as_deref(),
+        Some("validation_failed"),
+        "no If-Match"
+    );
+    finish(world)
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn another_accounts_or_an_unknown_id_is_not_found() -> Result<(), Failure> {
+    let world = setup().await?;
+    let unknown = "00000000-0000-7000-8000-0000000000ff";
+    let answered = patch(&world, change(unknown, "1", r#"{"color":"blue"}"#)).await?;
+    assert_eq!(answered.status, StatusCode::NOT_FOUND);
+    finish(world)
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_highlight_is_deleted_once_and_the_book_limit_holds() -> Result<(), Failure> {
+    let world = setup().await?;
+    let id = created_id(&world).await?;
+    let path = format!("/api/reader/highlights/{id}");
+    assert_eq!(
+        send(&world.app, ("DELETE", &path), SIGNED_IN).await?.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&world.app, ("DELETE", &path), SIGNED_IN).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "insert into highlights (id, user_id, book_id, anchor, anchored_version, anchor_state, color, kind, revision, created_at, updated_at)
+         select gen_random_uuid(), $1::uuid, $2::uuid,
+                jsonb_build_object('section_id', $3::text, 'offset', n, 'quote', jsonb_build_object('exact', 'x')),
+                $4::uuid, 'placed', 'blue', 'highlight', 1, now(), now()
+         from generate_series(1, 5000) n",
+    )
+    .bind(common::USER)
+    .bind(BOOK)
+    .bind(SECTION)
+    .bind(V1)
+    .execute(&world.pool)
+    .await?;
+    let over = call(&world, ADD_HIGHLIGHT, &highlight("blue", None)).await?;
+    assert_eq!(over.code().as_deref(), Some("limit_exceeded"));
     finish(world)
 }

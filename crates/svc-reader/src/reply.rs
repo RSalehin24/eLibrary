@@ -29,6 +29,8 @@ pub(crate) enum Failure {
     RateLimited(u64),
     /// A per-book limit of the user's own data is reached.
     LimitExceeded,
+    /// `If-Match` names a revision that is not the stored one.
+    StaleRevision,
     Internal,
 }
 
@@ -80,6 +82,7 @@ const SIGN_IN: &str = "Sign in first.";
 const NO_TOKEN: &str = "The service token is missing or not valid.";
 const NOT_ALLOWED: &str = "This is not allowed for you.";
 const RETRY: &str = "Try again shortly.";
+const STALE: &str = "This was changed elsewhere; reload it.";
 const LIMIT: &str = "You have as many of these as allowed.";
 const BROKEN: &str = "Something went wrong.";
 
@@ -90,6 +93,7 @@ impl IntoResponse for Failure {
             Self::Reader(code) => reader(code),
             Self::RateLimited(wait) => rate_limited(wait),
             Self::LimitExceeded => common(CommonErrorCode::LimitExceeded, LIMIT, None),
+            Self::StaleRevision => common(CommonErrorCode::StaleRevision, STALE, None),
             Self::PeerUnavailable => common(CommonErrorCode::PeerUnavailable, RETRY, retry),
             Self::NotFound => common(CommonErrorCode::NotFound, NO_BOOK, None),
             Self::Invalid(field) => invalid(field),

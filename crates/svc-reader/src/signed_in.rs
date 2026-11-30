@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use platform_service_token::{Verifier, bearer_token};
 use platform_time::Clock;
 use serde::Serialize;
@@ -20,13 +20,14 @@ use crate::identity_link::{Decision, IdentityLink, PeerDown};
 use crate::internal::copies_route;
 use crate::package_store::PackageStore;
 use crate::personal_routes::{
-    delete_bookmark_route, export_route, preferences_route, progress_route, save_preferences_route,
+    delete_bookmark_route, delete_highlight_route, edit_highlight_route, export_route,
+    preferences_route, progress_route, save_preferences_route,
 };
 use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
 use crate::ticketed::{
-    bookmarks_route, create_bookmark_route, progress_route as book_progress_route,
-    put_progress_route,
+    bookmarks_route, create_bookmark_route, create_highlight_route, highlights_route,
+    progress_route as book_progress_route, put_progress_route,
 };
 
 const GATEWAY: &str = "gateway";
@@ -58,6 +59,14 @@ pub fn routes(signed: SignedIn) -> Router {
         .route(
             "/api/reader/books/{slug}/bookmarks",
             get(bookmarks_route).post(create_bookmark_route),
+        )
+        .route(
+            "/api/reader/books/{slug}/highlights",
+            get(highlights_route).post(create_highlight_route),
+        )
+        .route(
+            "/api/reader/highlights/{id}",
+            patch(edit_highlight_route).delete(delete_highlight_route),
         )
         .route("/api/reader/me/progress", get(progress_route))
         .route("/api/reader/me/export", get(export_route))

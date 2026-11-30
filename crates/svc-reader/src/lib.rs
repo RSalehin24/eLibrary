@@ -15,6 +15,7 @@ pub(crate) mod epub_xml;
 pub mod epub_zip;
 pub mod events;
 pub mod hash;
+pub mod highlights;
 pub mod identity_events;
 pub mod identity_link;
 mod internal;

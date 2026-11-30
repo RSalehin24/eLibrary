@@ -108,7 +108,7 @@ async fn set_status(
 
 /// The tables that hold a user's reading data, all with row-level security on `app.user_id`. A
 /// table added for personal data must be listed here; a test finds any that is not.
-pub const PERSONAL_TABLES: [&str; 3] = ["progress", "bookmarks", "preferences"];
+pub const PERSONAL_TABLES: [&str; 4] = ["progress", "bookmarks", "preferences", "highlights"];
 
 /// Tombstones the account and deletes its reading data in one transaction. The `opens` audit
 /// rows stay until their one-year retention ends (they are insert-only, D-40); they name no
