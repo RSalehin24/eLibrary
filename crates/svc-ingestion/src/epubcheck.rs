@@ -18,7 +18,7 @@ pub const MAX_REPORT_BYTES: u64 = 16 * 1024;
 const POLL: Duration = Duration::from_millis(50);
 
 /// How to run epubcheck.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checker {
     /// The `java` executable.
     pub java: PathBuf,

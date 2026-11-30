@@ -16,6 +16,7 @@ pub mod curated;
 pub mod curated_read;
 pub mod curated_store;
 pub mod epubcheck;
+pub mod epubcheck_config;
 pub mod identity_link;
 mod job_actions;
 mod job_reads;

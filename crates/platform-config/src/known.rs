@@ -1,7 +1,7 @@
 use crate::{ConfigError, ConfigSource, ENV_PREFIX};
 
 /// The one registry of settings; anything else with the prefix is a typo or a stale deploy.
-const KNOWN_KEYS: [&str; 29] = [
+const KNOWN_KEYS: [&str; 33] = [
     "ELIBRARY_LISTEN_ADDRESS",
     "ELIBRARY_INTERNAL_ADDRESS",
     "ELIBRARY_LOG_LEVEL",
@@ -31,6 +31,10 @@ const KNOWN_KEYS: [&str; 29] = [
     "ELIBRARY_INGESTION_DATA_ROOT",
     "ELIBRARY_RULESET_DIR",
     "ELIBRARY_SOURCE_HOSTS",
+    "ELIBRARY_EPUBCHECK_JAR",
+    "ELIBRARY_JAVA",
+    "ELIBRARY_EPUBCHECK_HEAP_MB",
+    "ELIBRARY_EPUBCHECK_TIMEOUT_SECS",
 ];
 
 pub(crate) fn reject_unknown(source: &impl ConfigSource) -> Result<(), ConfigError> {
