@@ -1,6 +1,6 @@
 # Runbook: the first real run on the owner's machine
 
-Status: DRAFT (D-145, D-146, 2026-12-01)
+Status: DRAFT (D-145, D-146, D-147, 2026-12-01)
 
 The goal is to show the whole stack working on real data on the owner's own machine before anything is hosted: one real book from the source through scrape, curate, build, audit, epubcheck and publish, then read, search, download and a Kindle send. Claude never sees the credentials: the owner puts them in git-ignored files, and the platform reads them at run time.
 
@@ -9,10 +9,10 @@ The goal is to show the whole stack working on real data on the owner's own mach
 | File | Content | Mode |
 |---|---|---|
 | `deploy/secrets/source_site.json` | `{"host": ..., "email": ..., "password": ...}` of the owner's own account on the source site (template: `deploy/examples/source_site.example.json`) | 0400 |
-| `deploy/secrets/smtp_password` | the password of the mailbox made for this application, one line | 0400 |
-| `deploy/local/real.env` | the relay's host, port, security (`starttls` or `tls`), user, from-address and `ELIBRARY_KINDLE_SENDER_APPROVED` (template: `deploy/examples/local-real.example.env`) | 0644 |
+| `deploy/secrets/smtp_password` | the password of the mailbox made for this application, one line (**later**: mail is deferred, D-147) | 0400 |
+| `deploy/local/real.env` | the relay's host, port, security (`starttls` or `tls`), user, from-address and `ELIBRARY_KINDLE_SENDER_APPROVED` (template: `deploy/examples/local-real.example.env`) (**later**, D-147) | 0644 |
 
-The mailbox is the application's own; real mail goes only to addresses the owner owns during this run (the first admin, a second test account, the owner's Kindle address).
+**Mail is deferred (D-147):** the owner is rebuilding their mail system, so the first real run uses no relay. The first admin is activated with the one-time link that `seed-first-admin` prints on the host (no mail), other accounts are not needed, and the Kindle send is verified later. When the new mailbox is ready, real mail goes only to addresses the owner owns (the first admin, a second test account, the owner's Kindle address).
 
 ## Session renewal (D-146, changes D-03)
 
@@ -25,10 +25,10 @@ A session cookie expires, and the platform must keep running without the owner. 
 
 ## Order of the run
 
-1. Stack up in Compose with the real relay; first admin (`seed-first-admin`), invite link by real mail, sign-in, TOTP.
+1. Stack up in Compose without a relay; first admin (`seed-first-admin`, one-time link printed on the host), sign-in, TOTP.
 2. A probe of the source (login, then one fetch of the landing page) with the credential state shown in the console.
 3. One real book: scrape (one request, the cache is kept outside git), curate (review items shown), duplicate check, build, audit, epubcheck, publish.
-4. The book is read in the reader, searched, downloaded, sent to the owner's Kindle address.
+4. The book is read in the reader, searched and downloaded. The Kindle send waits for the new mailbox (D-147).
 5. Every gap found is fixed and written down in [INCONSISTENCIES](../../INCONSISTENCIES.md) or the plan; only then a second book.
 
 Scraped pages and books are third-party content: they stay in the git-ignored data volume and are never committed.
