@@ -4,6 +4,7 @@
 //! Kindle send and status report, the Files tab and EPUB download and the orphan sweep and verify
 //! jobs.
 
+pub mod account_events;
 mod agent_merge;
 mod agents;
 mod blobs;

@@ -22,6 +22,7 @@ fn routes(pool: PgPool) -> Result<Router, BuildError> {
     };
     tokio::spawn(reconcile_search(pool.clone()));
     tokio::spawn(jobs::run(stores));
+    svc_catalog::account_events::start(pool.clone(), &EnvSource)?;
     http::routes(pool, blobs)
 }
 
