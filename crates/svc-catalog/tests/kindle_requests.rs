@@ -338,12 +338,26 @@ async fn identity_refusals_write_nothing() -> Result<(), Failure> {
     world.clean()
 }
 
+/// An address where something listens but never answers: it accepts each connection and drops
+/// it. The port stays held for the life of the test, so no parallel test can take it (a freed
+/// port could be taken by one, which then answers).
+async fn identity_that_hangs_up() -> Result<String, Failure> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(hang_up(listener));
+    Ok(base)
+}
+
+async fn hang_up(listener: tokio::net::TcpListener) {
+    while let Ok(connection) = listener.accept().await {
+        drop(connection);
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs the throwaway Postgres (gate Q4)"]
 async fn identity_down_is_503_with_retry_after_and_never_allows() -> Result<(), Failure> {
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", closed.local_addr()?);
-    drop(closed);
+    let base = identity_that_hangs_up().await?;
     let World { app, pool, dir } = world_at(base).await?;
     let answers = [
         call(&app, Call::send("k", 0)).await?,
