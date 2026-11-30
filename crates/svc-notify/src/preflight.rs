@@ -215,3 +215,58 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// Valid and invalid address texts, in any order.
+    fn address() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[a-z]{1,12}@[a-z]{1,10}\\.(com|org)",
+            "[a-z ]{0,12}",
+            "[a-z]{1,8}@",
+        ]
+    }
+
+    proptest! {
+        /// The estimate never falls below the plain base64 length, and never shrinks as the
+        /// file grows (a larger file is never allowed where a smaller one was refused).
+        #[test]
+        fn the_mail_size_is_monotone_and_covers_the_encoding(a in 0_u64..200_000_000, step in 0_u64..1_000_000) {
+            let b = a + step;
+            prop_assert!(mail_size(a) <= mail_size(b));
+            prop_assert!(mail_size(a) >= a.div_ceil(3) * 4);
+        }
+
+        /// Any small ZIP-like file passes; the same bytes without the ZIP start never do.
+        #[test]
+        fn format_is_decided_by_the_start_of_the_file(tail in proptest::collection::vec(any::<u8>(), 0..2048), head in proptest::collection::vec(any::<u8>(), 4..8)) {
+            let mut zip = b"PK\x03\x04".to_vec();
+            zip.extend_from_slice(&tail);
+            prop_assert_eq!(check_file(&zip), Ok(()));
+            prop_assume!(!head.starts_with(b"PK\x03\x04"));
+            let mut other = head;
+            other.extend_from_slice(&tail);
+            prop_assert_eq!(check_file(&other), Err(Reason::UnsupportedFormat));
+        }
+
+        /// An address is used exactly when the index names an entry that parses.
+        #[test]
+        fn an_address_is_used_only_when_the_index_names_a_valid_one(list in proptest::collection::vec(address(), 0..5), index in -2_i32..7) {
+            let expected = usize::try_from(index)
+                .ok()
+                .and_then(|i| list.get(i))
+                .filter(|text| lettre::Address::from_str(text).is_ok());
+            match address_at(&list, index) {
+                Ok(found) => prop_assert_eq!(Some(found), expected.map(String::as_str)),
+                Err(reason) => {
+                    prop_assert_eq!(reason, Reason::NoAddress);
+                    prop_assert!(expected.is_none());
+                }
+            }
+        }
+    }
+}

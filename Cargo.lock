@@ -2319,6 +2319,7 @@ dependencies = [
  "platform-startup",
  "platform-testkit",
  "platform-time",
+ "proptest",
  "serde",
  "serde_json",
  "sqlx",
