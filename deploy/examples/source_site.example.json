@@ -1,0 +1,5 @@
+{
+  "host": "the-source-site.example",
+  "email": "the-account-email@example.org",
+  "password": "the-account-password"
+}

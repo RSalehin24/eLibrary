@@ -10,8 +10,10 @@ The one source credential is a cookie in a read-only secret file shared by `inge
 
 **Quick check.** `POST /credential/check` (operate) enqueues a probe; confirm the status and `checked_at`. Rule out a source outage or a drift hold ([source-drift](source-drift.md)).
 
+**Automatic renewal (D-146).** The worker renews the session itself with the account in `deploy/secrets/source_site.json` ([local real run](local-real-run.md)); this runbook is the manual fallback when renewal is stopped (failed login, challenge, lockout).
+
 **Fix**
-1. Log in to the source in a browser with the permitted account (D-03; login is never scripted and never submitted by the platform).
+1. Log in to the source in a browser with the permitted account (the manual fallback; since D-146 the platform renews the session itself unless that is stopped).
 2. Copy the cookie into the secret file on the host (mode 0400, same path as the mounted secret); never paste it into the console, a ticket, chat or a log.
 3. Run the probe again; status must become `valid` with a new expiry.
 4. Resume parked requests (console action `retry` per request or bulk, bounded).
