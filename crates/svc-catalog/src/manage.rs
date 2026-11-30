@@ -112,6 +112,7 @@ const BOOK: &str = "select b.id, b.slug, b.current_version_id, b.latest_version_
     case when b.deleted_at is not null then 'deleted'
          when b.current_version_id is not null then 'published' else 'archived' end as state,
     coalesce(cv.title, lv.title) as title,
+    coalesce(cv.title_exact_key, lv.title_exact_key) as title_key,
     (extract(epoch from b.created_at) * 1000000)::bigint as micros
   from books b
   left join book_versions cv on cv.id = b.current_version_id
@@ -138,6 +139,8 @@ struct Listing {
 /// The list parameters.
 struct Paging {
     state: Option<String>,
+    /// The exact key of `q`: books whose title key contains it.
+    needle: Option<String>,
     after: Option<(i64, Uuid)>,
     limit: i64,
 }
@@ -145,6 +148,7 @@ struct Paging {
 fn paging(raw: Option<&str>) -> Result<Paging, Failure> {
     let mut found = Paging {
         state: None,
+        needle: None,
         after: None,
         limit: DEFAULT_LIMIT,
     };
@@ -153,6 +157,8 @@ fn paging(raw: Option<&str>) -> Result<Paging, Failure> {
         match name {
             "state" if STATES.contains(&value) => found.state = Some(value.to_owned()),
             "state" => return Err(Failure::Invalid("state")),
+            "q" if found.needle.is_some() => return Err(Failure::Invalid("q")),
+            "q" => found.needle = Some(needle(value)?),
             "after" => found.after = Some(cursor(value).ok_or(Failure::Invalid("after"))?),
             "limit" => found.limit = value.parse().map_err(|_| Failure::Invalid("limit"))?,
             _ => return Err(Failure::Invalid("query")),
@@ -163,6 +169,24 @@ fn paging(raw: Option<&str>) -> Result<Paging, Failure> {
     } else {
         Err(Failure::Invalid("limit"))
     }
+}
+
+/// Longest `q`, in characters (my choice, not in the limits table).
+const MAX_QUERY: usize = 200;
+
+/// The key `q` stands for: percent-decoded, trimmed, 1 to 200 characters, and its exact key must
+/// not be empty (a text of no letters or digits matches everything, so it is refused).
+fn needle(value: &str) -> Result<String, Failure> {
+    let invalid = || Failure::Invalid("q");
+    let decoded = crate::percent::decode(value).ok_or_else(invalid)?;
+    let text = decoded.trim();
+    if !(1..=MAX_QUERY).contains(&text.chars().count()) {
+        return Err(invalid());
+    }
+    let key = domain_text::ExactKey::new(text);
+    Some(key.as_str().to_owned())
+        .filter(|k| !k.is_empty())
+        .ok_or_else(invalid)
 }
 
 fn cursor(text: &str) -> Option<(i64, Uuid)> {
@@ -185,6 +209,7 @@ async fn fetch_list(pool: &PgPool, found: &Paging) -> Result<Listing, sqlx::Erro
         "select * from ({BOOK}) books_view
           where ($1::text is null or state = $1)
             and ($2::bigint is null or (micros, id) < ($2, $3::uuid))
+            and ($5::text is null or position($5 in title_key) > 0)
           order by micros desc, id desc limit $4"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -192,6 +217,7 @@ async fn fetch_list(pool: &PgPool, found: &Paging) -> Result<Listing, sqlx::Erro
         .bind(found.after.map(|a| a.0))
         .bind(found.after.map(|a| a.1))
         .bind(found.limit + 1)
+        .bind(&found.needle)
         .fetch_all(pool)
         .await?;
     let keep = usize::try_from(found.limit).unwrap_or(0);

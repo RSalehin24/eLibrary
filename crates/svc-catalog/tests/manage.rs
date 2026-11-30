@@ -732,3 +732,71 @@ async fn taxonomy_edits_follow_the_book_to_a_new_version() -> Result<(), Failure
     );
     world.clean()
 }
+
+/// `text` as a percent-encoded query value.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .fold(String::new(), |out, b| out + &format!("%{b:02X}"))
+}
+
+async fn titles_for(app: &Router, query: &str) -> Result<Vec<String>, Failure> {
+    let listed = call(app, ("GET", &manage(query))).await?;
+    assert_eq!(listed.0, StatusCode::OK, "{query}");
+    let items = listed.1.pointer("/items").and_then(Value::as_array);
+    Ok(items.map_or_else(Vec::new, |items| {
+        items
+            .iter()
+            .filter_map(|item| at(item, "/slug").map(str::to_owned))
+            .collect()
+    }))
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn q_finds_a_book_by_a_part_of_its_title() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    let part = format!("?q={}", encoded("পাঁচালী"));
+    assert_eq!(titles_for(&world.app, &part).await?, ["pather-panchali"]);
+    assert_eq!(
+        titles_for(&world.app, "?q=zzzz").await?,
+        Vec::<String>::new()
+    );
+    world.clean()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn q_combines_with_state() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    call(&world.app, ("POST", &manage(&format!("/{BOOK}/archive")))).await?;
+    let q = encoded("পাঁচালী");
+    let archived = titles_for(&world.app, &format!("?q={q}&state=archived")).await?;
+    assert_eq!(archived, ["pather-panchali"]);
+    let published = titles_for(&world.app, &format!("?q={q}&state=published")).await?;
+    assert_eq!(published, Vec::<String>::new());
+    world.clean()
+}
+
+/// A list call that must be `validation_failed` on `q`.
+async fn assert_bad_q(app: &Router, query: &str) -> Result<(), Failure> {
+    let refused = call(app, ("GET", &manage(query))).await?;
+    assert_eq!(
+        (refused.0, at(&refused.1, "/error/code")),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("validation_failed")),
+        "{query}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn a_bad_q_is_refused() -> Result<(), Failure> {
+    let (world, _stub) = world().await?;
+    assert_bad_q(&world.app, "?q=").await?;
+    assert_bad_q(&world.app, "?q=%20").await?;
+    assert_bad_q(&world.app, "?q=%21%21").await?;
+    assert_bad_q(&world.app, &format!("?q={}", "a".repeat(201))).await?;
+    assert_bad_q(&world.app, "?q=%zz").await?;
+    assert_bad_q(&world.app, "?q=a&q=b").await?;
+    world.clean()
+}
