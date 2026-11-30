@@ -24,6 +24,10 @@ use crate::personal_routes::{
 };
 use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
+use crate::ticketed::{
+    bookmarks_route, create_bookmark_route, progress_route as book_progress_route,
+    put_progress_route,
+};
 
 const GATEWAY: &str = "gateway";
 const READ: &str = "read";
@@ -47,6 +51,14 @@ pub fn routes(signed: SignedIn) -> Router {
         .route("/api/reader/books/{slug}/open", post(open_route))
         .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
         .route("/internal/copies", get(copies_route))
+        .route(
+            "/api/reader/books/{slug}/progress",
+            get(book_progress_route).put(put_progress_route),
+        )
+        .route(
+            "/api/reader/books/{slug}/bookmarks",
+            get(bookmarks_route).post(create_bookmark_route),
+        )
         .route("/api/reader/me/progress", get(progress_route))
         .route("/api/reader/me/export", get(export_route))
         .route(

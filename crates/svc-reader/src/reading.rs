@@ -228,7 +228,7 @@ pub(crate) async fn book_route(
 }
 
 /// The book and version a ticket was issued for, when it was issued to this user.
-async fn ticket_target(
+pub(crate) async fn ticket_target(
     pool: &PgPool,
     (ticket, user): (Uuid, Uuid),
 ) -> Result<(Uuid, Uuid), Failure> {
@@ -272,7 +272,7 @@ async fn refuse(attempt: &Attempt<'_>, ticket_id: Uuid, why: TicketDenial) -> Fa
     }
 }
 
-fn refusal(why: TicketDenial) -> (Outcome, &'static str, ReaderCode) {
+pub(crate) fn refusal(why: TicketDenial) -> (Outcome, &'static str, ReaderCode) {
     match why {
         TicketDenial::Invalid => (Outcome::Denied, "ticket_invalid", ReaderCode::TicketInvalid),
         TicketDenial::Expired => (

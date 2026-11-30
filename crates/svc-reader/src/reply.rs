@@ -27,6 +27,8 @@ pub(crate) enum Failure {
     Reader(ReaderCode),
     /// The per-user open limit is reached; seconds until it frees.
     RateLimited(u64),
+    /// A per-book limit of the user's own data is reached.
+    LimitExceeded,
     Internal,
 }
 
@@ -78,6 +80,7 @@ const SIGN_IN: &str = "Sign in first.";
 const NO_TOKEN: &str = "The service token is missing or not valid.";
 const NOT_ALLOWED: &str = "This is not allowed for you.";
 const RETRY: &str = "Try again shortly.";
+const LIMIT: &str = "You have as many of these as allowed.";
 const BROKEN: &str = "Something went wrong.";
 
 impl IntoResponse for Failure {
@@ -86,6 +89,7 @@ impl IntoResponse for Failure {
         match self {
             Self::Reader(code) => reader(code),
             Self::RateLimited(wait) => rate_limited(wait),
+            Self::LimitExceeded => common(CommonErrorCode::LimitExceeded, LIMIT, None),
             Self::PeerUnavailable => common(CommonErrorCode::PeerUnavailable, RETRY, retry),
             Self::NotFound => common(CommonErrorCode::NotFound, NO_BOOK, None),
             Self::Invalid(field) => invalid(field),

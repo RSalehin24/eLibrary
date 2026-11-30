@@ -38,6 +38,7 @@ pub mod section_id;
 pub mod sections;
 pub mod signed_in;
 pub mod text_layer;
+mod ticketed;
 mod xhtml;
 
 /// The `reader` database schema, embedded; applied only by the `migrate` one-shot.
