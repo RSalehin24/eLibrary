@@ -78,7 +78,7 @@ Rules in order: (1) inactive subject (`invited`, `suspended`, `disabled`) denies
 | INV-IDN-028 | at most 5 validated Kindle addresses, owner only with `kindle` | `CHECK`, route scope |
 | INV-IDN-029 | append-only audit, 1 year | no UPDATE/DELETE grant, retention job |
 | INV-IDN-030 | one resolved capability set; 401 vs 403 distinct | `/me/capabilities`, error mapping |
-| INV-IDN-031 | bounded admin listing; deletion announced | keyset pagination, event OPEN (O-1) |
+| INV-IDN-031 | bounded admin listing; deletion announced | keyset pagination, `user.deleted` event (D-138) |
 | INV-IDN-032 | no seed, test or advance route in production | build features, CLI guard |
 | INV-IDN-033 | recovery only by the host command | no HTTP route, static check |
 | INV-IDN-034 | profile image allow-listed, validated, never public | `images` module, route scope `session` |

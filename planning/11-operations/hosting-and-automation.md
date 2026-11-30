@@ -19,10 +19,10 @@ The owner chose one small virtual machine running the Compose stack, with our ow
 
 | Piece | State | Plan |
 |---|---|---|
-| CI on every push | missing | the PR pipeline of [environments and CI](environments-and-ci.md) (Q1 to Q7, Q10, Q11, tests, plan check) run by a CI runner; `cargo xtask check` is already the whole local gate, so CI calls it. **Open: which runner** (a hosted service or a runner on the VM), because a hosted runner needs the repository on that service and a self-hosted one needs a second machine or the same VM; choose before building |
-| Image build and registry | missing | build once per merge, tag by git SHA, push to a registry; **open: which registry** (the provider's, or a private one on the VM) |
+| CI on every push | missing | the PR pipeline of [environments and CI](environments-and-ci.md) (Q1 to Q7, Q10, Q11, tests, plan check) run by a CI runner; `cargo xtask check` is already the whole local gate, so CI calls it. **Decided (D-142): a self-hosted runner on the VM**, as its own user with its own Docker network and project name and no production secrets |
+| Image build and registry | missing | build once per merge, tag by git SHA, push to a registry; **decided (D-143): a private registry container on the VM**, digests only; its volume is in the file-volume backup |
 | Deploy | missing | the manual-approval sequence already written: pull digests, run `migrate` one-shots (expand phase), `up -d --wait` one service at a time, smoke checks, automatic rollback of the image set (never of data) |
-| Scheduled backups | one-shot job exists | a systemd timer on the VM runs the `backup` profile monthly (D-33) and after a release with a destructive migration; encryption and offsite copy need the tool decision in the backup plan (**open**, a dependency decision) |
+| Scheduled backups | one-shot job exists | a systemd timer on the VM runs the `backup` profile monthly (D-33) and after a release with a destructive migration; encrypted offsite copy with `restic` (D-144, approved); the register entry is written when the `backup` job is changed to call it |
 | Restore test | `xtask restore-drill` exists | monthly after each backup, on the same VM into a scratch project name; the result is written to a log the alerts read |
 | Ingestion schedule | missing | the `scheduler_tick` job of ingestion (automation settings); runs only after the owner enables it in the console, because the source credential is the owner's |
 | Alerts | missing | the minimum: failed backup, failed restore drill, container unhealthy, disk above 80 percent, certificate near expiry, ingestion worker idle with a queue. Delivery is the mail the `notify` service already sends to the owner's address; a second channel is optional and **open** |
@@ -34,7 +34,7 @@ The credit is used up or expires after about 90 days; moving to another provider
 
 ## Order of work
 
-1. Owner: domain name, the VM, and the answers to the three open points (runner, registry, backup encryption and offsite tool).
+1. Owner: the domain name and the VM (the runner, registry and backup tool are decided: D-142 to D-144).
 2. CI first (it needs no host): `cargo xtask check` on every push.
 3. Deploy and backup timers on the VM, then one full restore drill before any real data.
 4. Alerts, then the ingestion schedule.

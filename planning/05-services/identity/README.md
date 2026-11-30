@@ -9,7 +9,7 @@ Who is this person, have they proven it, and what may they do? The only place th
 | Owns | users, credentials (Argon2id), opaque sessions, TOTP, invites and reset links, roles, grants, read-once counters, reading tickets, Kindle addresses, profile images, auth and admin audit log, `events` outbox |
 | Does not own | books, publication state (catalog supplies it per decision), files, reading state, mail delivery (notify), shelves ("My Books" never grants access) |
 | Requirements | REQ-IDN-001...034 (026 and 027 retired by D-35); table below |
-| Emits (outbox) | `user.disabled`, `grant.changed`, `email.requested`; `user.deleted` is **OPEN (O-1)** |
+| Emits (outbox) | `user.disabled`, `grant.changed`, `email.requested`; `user.deleted` (D-76, D-138; consumed by reader and catalog) |
 | Consumes | none |
 | Calls | none (catalog supplies book state in the request body of `/internal/check`; it is not fetched) |
 | Called by | gateway (`/internal/authorize`), catalog, reader, ingestion, notify (`/internal/check`, tickets, users, email requests, events), web through the gateway (public, `/me`, admin routes) |
@@ -91,7 +91,7 @@ identity/src/
 | REQ-IDN-028 | SHOULD | Kindle address list | TST-IDN-034 |
 | REQ-IDN-029 | MUST | audit log | TST-IDN-035, 036 |
 | REQ-IDN-030 | MUST | `/me/capabilities` | TST-IDN-037 |
-| REQ-IDN-031 | MUST | admin list, resend, delete, export; deletion event **OPEN (O-1)** | TST-IDN-038 |
+| REQ-IDN-031 | MUST | admin list, resend, delete, export; deletion event `user.deleted` (D-138) | TST-IDN-038 |
 | REQ-IDN-032 | MUST | seed command, build features | TST-IDN-039 |
 | REQ-IDN-033 | MUST | `admin-reset` | TST-IDN-040 |
 | REQ-IDN-034 | MUST | profile image validation | TST-IDN-041 |
