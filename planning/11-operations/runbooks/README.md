@@ -12,6 +12,7 @@ Every alert links to exactly one runbook. Template: Symptoms, Impact, Quick chec
 | [outbox-stuck](outbox-stuck.md) | event cursor lag above 5 min or `GET /internal/events` failing |
 | [queue-lease-stuck](queue-lease-stuck.md) | ingestion jobs stay `running` with expired leases, or queue age grows |
 | [source-drift](source-drift.md) | `SourceDriftDetected` or a failing canary |
+| [local-real-run](local-real-run.md) | the first real run on the owner's machine: files to prepare, session renewal, run order |
 | [source-cookie-expired](source-cookie-expired.md) | credential `expiring` or `expired`; requests parked in `awaiting_credential` |
 | [restore](restore.md) | database or volume loss; restore from the monthly backup |
 | projection-drift | reader copies differ from published books: replay events from the cursor, then investigate (runbook to be written when the reader design fixes the reconcile command; listed as a gap) |

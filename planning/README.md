@@ -1,10 +1,11 @@
 # eLibrary — ground-up rebuild plan
 
-Status: DRAFT · v0.2 · Owner: Reyanus Salehin · Six services (D-31) · Updated 2026-11-19
+Status: DRAFT · v0.2 · Owner: Reyanus Salehin · Six services (D-31) · Updated 2026-12-01
 
 This folder is the single source of truth for rebuilding the Bangla Library
-platform from scratch in Rust, as independent services. **No product code is
-written until the gates in [12-roadmap](12-roadmap/gates.md) say so.**
+platform from scratch in Rust, as independent services. Product code is being
+written under the gates in [12-roadmap](12-roadmap/gates.md); the plan stays the source of truth
+and [STATUS](STATUS.md) says where the work is.
 
 ## The one rule
 
@@ -23,6 +24,9 @@ plan change is accepted, and it regenerates the
 | [STATUS.md](STATUS.md) | current stage, next action, blockers — resume from here |
 | [DECISIONS.md](DECISIONS.md) | decisions already made |
 | [INCONSISTENCIES.md](INCONSISTENCIES.md) | conflicts between rules and plan, with resolutions |
+| [native-signin](04-architecture/native-signin.md) | plan for a native app's sign-in (D-139; no code yet) |
+| [hosting-and-automation](11-operations/hosting-and-automation.md) | first-host plan, deferred until the stack works locally (D-140, D-145) |
+| [local-real-run](11-operations/runbooks/local-real-run.md) | the first real run on the owner's machine (D-145 to D-147) |
 | [00-charter/engineering-philosophy.md](00-charter/engineering-philosophy.md) | language (Rust) and the rules every change follows |
 | [00-charter/working-agreement.md](00-charter/working-agreement.md) | how we work: ask at decision points, recommend one option, update docs in the same change, commit only when asked |
 
