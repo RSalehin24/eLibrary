@@ -8,6 +8,7 @@ pub static MIGRATIONS: Migrator = sqlx::migrate!("./migrations");
 
 pub mod api_config;
 pub mod attempts;
+pub mod build_package;
 mod console;
 pub mod curate;
 pub mod curate_config;

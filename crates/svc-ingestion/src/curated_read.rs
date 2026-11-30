@@ -47,6 +47,22 @@ pub enum ReadError {
     Html(String),
 }
 
+/// The role of a credit the builder writes into the package document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreditRole {
+    Writer,
+    Translator,
+    Editor,
+    Compiler,
+}
+
+/// A person the document is sure of (`Person` verdict) with the role it found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credit {
+    pub role: CreditRole,
+    pub name: DisplayText,
+}
+
 /// What the builder takes from a curated document.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -54,6 +70,13 @@ pub struct Document {
     /// The title and author the source gave.
     pub title: Option<DisplayText>,
     pub author: Option<DisplayText>,
+    /// Credits the document is sure of, in the order found; doubtful ones and adaptations are
+    /// left out (the package format has no role for them).
+    pub credits: Vec<Credit>,
+    /// The first publisher whose name holds a publisher word.
+    pub publisher: Option<DisplayText>,
+    /// `YYYY` or `YYYY-MM`, the first publication date found.
+    pub date: Option<String>,
     pub tree: SectionTree,
     /// In reading order, each once.
     pub blocks: Vec<Block>,
@@ -262,6 +285,68 @@ fn check_placed(tree: &SectionTree, blocks: &[Block]) -> Result<(), ReadError> {
     }
 }
 
+fn role_of(name: &str) -> Option<CreditRole> {
+    match name {
+        "Writer" => Some(CreditRole::Writer),
+        "Translator" => Some(CreditRole::Translator),
+        "Editor" => Some(CreditRole::Editor),
+        "Compiler" => Some(CreditRole::Compiler),
+        _ => None,
+    }
+}
+
+/// One credit, when its verdict is `Person` and its role is one the package has.
+fn credit_of(value: &Value) -> Result<Option<Credit>, ReadError> {
+    let from = object(value, "credits")?;
+    let name = text(from, "name")?;
+    let sure = text(from, "verdict")? == "Person";
+    let role = role_of(text(from, "role")?).filter(|_| sure);
+    Ok(role.map(|role| Credit {
+        role,
+        name: DisplayText::new(name),
+    }))
+}
+
+/// The credits whose verdict is `Person` and whose role the package has.
+fn credits_of(facts: &Object) -> Result<Vec<Credit>, ReadError> {
+    let all: Vec<Option<Credit>> = list(facts, "credits")?
+        .iter()
+        .map(credit_of)
+        .collect::<Result<_, _>>()?;
+    Ok(all.into_iter().flatten().collect())
+}
+
+/// The name of a publisher entry when its verdict is `Publisher`.
+fn publisher_name(value: &Value) -> Result<Option<DisplayText>, ReadError> {
+    let from = object(value, "publishers")?;
+    let name = text(from, "name")?;
+    let sure = text(from, "verdict")? == "Publisher";
+    Ok(sure.then(|| DisplayText::new(name)))
+}
+
+fn publisher_of(facts: &Object) -> Result<Option<DisplayText>, ReadError> {
+    let all: Vec<Option<DisplayText>> = list(facts, "publishers")?
+        .iter()
+        .map(publisher_name)
+        .collect::<Result<_, _>>()?;
+    Ok(all.into_iter().flatten().next())
+}
+
+fn date_of(facts: &Object) -> Result<Option<String>, ReadError> {
+    let Some(first) = list(facts, "first_published")?.first() else {
+        return Ok(None);
+    };
+    let from = object(first, "first_published")?;
+    let year = from
+        .get("year")
+        .and_then(Value::as_u64)
+        .ok_or(ReadError::Field("year"))?;
+    Ok(Some(match from.get("month").and_then(Value::as_u64) {
+        Some(month) => format!("{year:04}-{month:02}"),
+        None => format!("{year:04}"),
+    }))
+}
+
 fn tree_of(root: &Object, count: &mut usize) -> Result<SectionTree, ReadError> {
     Ok(SectionTree {
         front: list(root, "front")?
@@ -299,11 +384,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, ReadError> {
         return Err(ReadError::TooMany);
     }
     check_placed(&tree, &blocks)?;
+    let facts = object(root.get("facts").ok_or(ReadError::Field("facts"))?, "facts")?;
     let hints = object(root.get("hints").ok_or(ReadError::Field("hints"))?, "hints")?;
     Ok(Document {
         ruleset_hash: text(root, "ruleset_hash")?.to_owned(),
         title: optional_text(hints, "title")?,
         author: optional_text(hints, "author")?,
+        credits: credits_of(facts)?,
+        publisher: publisher_of(facts)?,
+        date: date_of(facts)?,
         tree,
         blocks,
     })

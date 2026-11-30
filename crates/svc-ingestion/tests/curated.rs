@@ -13,6 +13,7 @@ use domain_ruleset::Lexicon;
 use domain_structure::{TocEntry, TocRules, TypeBRules};
 use domain_text::DisplayText;
 use serde_json::Value;
+use svc_ingestion::build_package::{BuildFailure, Params as BuildParams, build};
 use svc_ingestion::curated::write;
 use svc_ingestion::curated_read::{ReadError, read};
 use uuid::Uuid;
@@ -237,5 +238,81 @@ fn markup_in_a_stored_block_is_sanitized_again_on_reading() -> Result<(), Failur
         !html.contains("script") && !html.contains("onerror"),
         "{html}"
     );
+    Ok(())
+}
+
+fn page_labels() -> svc_ingestion::ruleset_files::PageLabels {
+    let text = DisplayText::new;
+    svc_ingestion::ruleset_files::PageLabels {
+        contents: text("সূচিপত্র"),
+        dedication: text("উৎসর্গ"),
+        book_info: text("বই বিষয়ক তথ্য"),
+        others: text("অন্যান্য"),
+    }
+}
+
+fn built(
+    hints: &Hints,
+) -> Result<Result<svc_ingestion::build_package::Built, BuildFailure>, Failure> {
+    let done = composed("প্রথম")?;
+    let facts = BookFacts::default();
+    let verdict = validate(&done, &facts, true);
+    let written = write(&done, (&facts, &verdict, hints), "rulesethash")?;
+    let doc = read(&written.bytes)?;
+    let labels = page_labels();
+    let params = BuildParams {
+        labels: &labels,
+        language: "bn",
+        modified: "2026-12-01T00:00:00Z",
+        min_chapter_chars: 1,
+    };
+    let ids = (
+        BookId::from_uuid(Uuid::from_u128(1)),
+        contracts_ids::VersionId::from_uuid(Uuid::from_u128(2)),
+    );
+    Ok(build(&doc, ids, &params))
+}
+
+#[test]
+fn a_curated_document_builds_an_audited_package_and_the_same_bytes_each_time() -> Result<(), Failure>
+{
+    let first = built(&hints())?.map_err(|e| format!("{e:?}"))?;
+    let second = built(&hints())?.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(first.epub, second.epub);
+    assert!(first.epub.starts_with(b"PK\x03\x04"));
+    let opf = first
+        .files
+        .iter()
+        .find(|f| f.path == "OEBPS/content.opf")
+        .ok_or("opf")?;
+    assert!(String::from_utf8_lossy(&opf.bytes).contains("বইয়ের নাম"));
+    Ok(())
+}
+
+#[test]
+fn a_document_whose_source_gave_no_title_is_not_built() -> Result<(), Failure> {
+    let refused = built(&Hints::default())?;
+    assert!(matches!(refused, Err(BuildFailure::NoTitle)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs Java and tools/epubcheck (run by hand or in the worker image)"]
+fn the_package_built_from_a_curated_document_passes_epubcheck() -> Result<(), Failure> {
+    let package = built(&hints())?.map_err(|e| format!("{e:?}"))?;
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("curated-epubcheck");
+    std::fs::create_dir_all(&dir)?;
+    let epub = dir.join("book.epub");
+    std::fs::write(&epub, &package.epub)?;
+    let jar = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/epubcheck-5.4.0/epubcheck-5.4.0/epubcheck.jar");
+    let checker = svc_ingestion::epubcheck::Checker {
+        java: "java".into(),
+        jar: std::env::var_os("ELIBRARY_EPUBCHECK_JAR").map_or(jar, Into::into),
+        heap_mb: 256,
+        timeout: std::time::Duration::from_secs(60),
+    };
+    let verdict = checker.check(&epub, &dir)?;
+    assert_eq!(verdict, svc_ingestion::epubcheck::Verdict::Passed);
     Ok(())
 }
