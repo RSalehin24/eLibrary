@@ -456,6 +456,8 @@ dependencies = [
  "domain-html",
  "domain-structure",
  "domain-text",
+ "proptest",
+ "thiserror",
  "uuid",
  "zip",
 ]

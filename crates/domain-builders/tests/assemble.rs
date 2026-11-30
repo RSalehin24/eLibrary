@@ -8,7 +8,7 @@ use std::io::Read;
 use contracts_ids::{BookId, SectionId, VersionId};
 use domain_builders::{
     BookMeta, BuildError, BuildInput, Contributor, Cover, Font, Labels, PackageFile, Role,
-    assemble, page_href, write_package,
+    assemble, check_well_formed, page_href, write_package,
 };
 use domain_document::{Block, BlockKind, FrontKind, FrontSlot, Origin, PageRef, SectionTree};
 use domain_html::{Profile, sanitize};
@@ -307,4 +307,25 @@ fn a_placed_block_that_was_not_given_is_an_error() {
         assemble(&input(&f, Some(&bad), &[])).err(),
         Some(BuildError::BadCoverType("image/gif".to_owned()))
     );
+}
+
+#[test]
+fn every_xml_file_the_builder_writes_is_well_formed() -> Result<(), Failure> {
+    let f = fixture();
+    let files = assemble(&input(&f, None, &[]))?;
+    let xml = ["xml", "xhtml", "opf", "ncx"];
+    let checked: Vec<&PackageFile> = files
+        .iter()
+        .filter(|file| {
+            let extension = std::path::Path::new(&file.path).extension();
+            extension.is_some_and(|e| xml.iter().any(|x| e == *x))
+        })
+        .collect();
+    assert!(checked.len() >= 6, "container, opf, nav, ncx and pages");
+    for file in checked {
+        let text = std::str::from_utf8(&file.bytes)?;
+        let verdict = check_well_formed(text);
+        assert_eq!(verdict, Ok(()), "{}", file.path);
+    }
+    Ok(())
 }

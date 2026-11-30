@@ -8,10 +8,10 @@ All interpretation knowledge (lexicons, label aliases, templates, thresholds, ch
 
 ```
 rulesets/<semver>/
-  ruleset.toml            version, normalizer_version, thresholds, feature flags (expand_subchapters, …)
+  ruleset.json            version, normalizer_version, thresholds, feature flags (expand_subchapters, …)
   lexicons/*.txt          (UTF-8, NFC, full vowel signs, one whole token or phrase per line) roles, publishers, addresses, honorifics, month names, non-person words, front-heading names, dedication markers, chrome phrases
-  templates/*.toml        positional book-info templates with priors
-  labels_bn.toml, labels_en.toml
+  templates/*.json        positional book-info templates with priors
+  labels_bn.json, labels_en.json
   rules/*.md              one doc per rule_id: intent, examples (positive/negative) — each example is a unit test
   CHANGELOG.md
 ```
