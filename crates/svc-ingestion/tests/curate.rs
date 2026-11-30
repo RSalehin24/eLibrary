@@ -80,6 +80,18 @@ const LEXICONS: [(&str, &str); 21] = [
 fn ruleset_dir(root: &Path) -> Result<PathBuf, Failure> {
     let dir = root.join("ruleset");
     fs::create_dir_all(dir.join("lexicons"))?;
+    fs::write(
+        dir.join("ruleset.json"),
+        r#"{"version":"1.0.0","normalizer_version":1,"thresholds":{"min_template_margin":3,"min_chapter_chars":10}}"#,
+    )?;
+    fs::write(
+        dir.join("labels_bn.json"),
+        r#"{"contents":"সূচিপত্র","dedication":"উৎসর্গ","book_info":"বই বিষয়ক তথ্য","others":"অন্যান্য"}"#,
+    )?;
+    fs::write(
+        dir.join("labels_en.json"),
+        r#"{"contents":"Contents","dedication":"Dedication","book_info":"Book information","others":"Others"}"#,
+    )?;
     for (name, text) in LEXICONS {
         fs::write(dir.join("lexicons").join(format!("{name}.txt")), text)?;
     }

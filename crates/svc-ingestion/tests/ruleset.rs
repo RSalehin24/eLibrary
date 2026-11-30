@@ -7,10 +7,18 @@ use svc_ingestion::ruleset::{RulesetError, load};
 
 type Failure = Box<dyn std::error::Error>;
 
+const SETTINGS: &str = r#"{"version":"1.0.0","normalizer_version":1,"thresholds":{"min_template_margin":3,"min_chapter_chars":10}}"#;
+const LABELS_BN: &str =
+    r#"{"contents":"সূচিপত্র","dedication":"উৎসর্গ","book_info":"বই বিষয়ক তথ্য","others":"অন্যান্য"}"#;
+const LABELS_EN: &str = r#"{"contents":"Contents","dedication":"Dedication","book_info":"Book information","others":"Others"}"#;
+
 fn dir(name: &str, files: &[(&str, &str)]) -> Result<PathBuf, Failure> {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ruleset-{name}"));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("lexicons"))?;
+    fs::write(root.join("ruleset.json"), SETTINGS)?;
+    fs::write(root.join("labels_bn.json"), LABELS_BN)?;
+    fs::write(root.join("labels_en.json"), LABELS_EN)?;
     for (file, text) in files {
         fs::write(root.join("lexicons").join(file), text)?;
     }
@@ -116,7 +124,127 @@ fn files_that_are_not_lexicons_are_ignored() -> Result<(), Failure> {
 }
 
 #[test]
-fn a_missing_directory_is_an_io_error() {
+fn a_missing_directory_names_its_first_missing_file() {
     let nowhere = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-such-ruleset");
-    assert!(matches!(load(&nowhere).err(), Some(RulesetError::Io(_))));
+    assert_eq!(
+        load(&nowhere).err(),
+        Some(RulesetError::Missing("ruleset.json".to_owned()))
+    );
+}
+
+#[test]
+fn settings_labels_and_templates_are_read() -> Result<(), Failure> {
+    let root = complete("json")?;
+    fs::create_dir_all(root.join("templates"))?;
+    let templates = r#"{"templates":[{"id":"t1","prior":2,"slots":[{"kind":"title"},{"kind":"series"},{"kind":"credits","roles":["writer","translator"]}]}]}"#;
+    fs::write(root.join("templates/a.json"), templates)?;
+    let set = load(&root)?;
+    let settings = &set.settings;
+    assert_eq!(
+        (
+            settings.version.as_str(),
+            settings.min_template_margin,
+            settings.min_chapter_chars
+        ),
+        ("1.0.0", 3, 10)
+    );
+    assert_eq!(
+        set.labels.get("en").map(|l| l.contents.as_str()),
+        Some("Contents")
+    );
+    assert_eq!(
+        set.labels.get("bn").map(|l| l.dedication.as_str()),
+        Some("উৎসর্গ")
+    );
+    let first = set
+        .templates
+        .first()
+        .map(|t| (t.id.as_str(), t.slots.len(), t.prior));
+    assert_eq!((set.templates.len(), first), (1, Some(("t1", 3, 2))));
+    Ok(())
+}
+
+/// The error of a complete ruleset whose `file` was replaced by `text`.
+fn refused_with(name: &str, (file, text): (&str, &str)) -> Result<Option<RulesetError>, Failure> {
+    let root = complete(name)?;
+    if let Some(parent) = root.join(file).parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(root.join(file), text)?;
+    Ok(load(&root).err())
+}
+
+fn names_file(error: Option<RulesetError>, expected: &str) -> bool {
+    matches!(error, Some(RulesetError::File { name, .. }) if name == expected)
+}
+
+#[test]
+fn a_wrong_normalizer_an_unknown_key_and_bad_bounds_name_their_file() -> Result<(), Failure> {
+    let wrong = SETTINGS.replace("\"normalizer_version\":1", "\"normalizer_version\":99");
+    assert!(names_file(
+        refused_with("norm", ("ruleset.json", &wrong))?,
+        "ruleset.json"
+    ));
+    let extra = SETTINGS.replace("\"version\"", "\"flag\":true,\"version\"");
+    assert!(names_file(
+        refused_with("extra", ("ruleset.json", &extra))?,
+        "ruleset.json"
+    ));
+    let margin = SETTINGS.replace("\"min_template_margin\":3", "\"min_template_margin\":-1");
+    assert!(names_file(
+        refused_with("margin", ("ruleset.json", &margin))?,
+        "ruleset.json"
+    ));
+    let blank = LABELS_EN.replace("Contents", "  ");
+    assert!(names_file(
+        refused_with("blank", ("labels_en.json", &blank))?,
+        "labels_en.json"
+    ));
+    Ok(())
+}
+
+#[test]
+fn bad_templates_are_refused() -> Result<(), Failure> {
+    let twice = r#"{"templates":[{"id":"a","prior":0,"slots":[{"kind":"title"}]},{"id":"a","prior":0,"slots":[{"kind":"series"}]}]}"#;
+    assert!(names_file(
+        refused_with("twice", ("templates/x.json", twice))?,
+        "templates/x.json"
+    ));
+    let none = r#"{"templates":[{"id":"a","prior":0,"slots":[]}]}"#;
+    assert!(names_file(
+        refused_with("noslots", ("templates/x.json", none))?,
+        "templates/x.json"
+    ));
+    let repeat = r#"{"templates":[{"id":"a","prior":0,"slots":[{"kind":"credits","roles":["writer","writer"]}]}]}"#;
+    assert!(names_file(
+        refused_with("roles", ("templates/x.json", repeat))?,
+        "templates/x.json"
+    ));
+    let unknown = r#"{"templates":[{"id":"a","prior":0,"slots":[{"kind":"price"}]}]}"#;
+    assert!(names_file(
+        refused_with("kind", ("templates/x.json", unknown))?,
+        "templates/x.json"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_template_id_in_two_files_is_refused_and_every_file_moves_the_hash() -> Result<(), Failure> {
+    let root = complete("two")?;
+    fs::create_dir_all(root.join("templates"))?;
+    let one = r#"{"templates":[{"id":"a","prior":0,"slots":[{"kind":"title"}]}]}"#;
+    fs::write(root.join("templates/a.json"), one)?;
+    let before = load(&root)?.hash;
+    fs::write(root.join("templates/b.json"), one)?;
+    assert_eq!(
+        load(&root).err(),
+        Some(RulesetError::DuplicateTemplate("a".to_owned()))
+    );
+    fs::remove_file(root.join("templates/b.json"))?;
+    fs::write(
+        root.join("labels_en.json"),
+        LABELS_EN.replace("Others", "Misc"),
+    )?;
+    assert_ne!(load(&root)?.hash, before);
+    Ok(())
 }

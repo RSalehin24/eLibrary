@@ -1,7 +1,7 @@
 //! Loads a ruleset directory (rulesets README, "Layout"): every `lexicons/<name>.txt` becomes a
-//! checked lexicon and the directory gets a hash that a curated document records. The reader
-//! for `ruleset.toml` (thresholds, flags) is not here: it needs a TOML parser, which is not an
-//! approved dependency (open-decisions Q-8).
+//! checked lexicon, `ruleset.json`, `labels_bn.json`, `labels_en.json` and `templates/*.json`
+//! (D-133) are read strictly by `ruleset_files`, and the directory gets one hash over all of
+//! them that a curated document records.
 //!
 //! The lexicon names the code asks for are listed in `front`, `back` and `entity_rules`; a
 //! missing one is an error, never an empty list.
@@ -13,9 +13,13 @@ use std::path::Path;
 
 use domain_classify::{BackLexicons, Lexicons};
 use domain_compose::EntityRules;
-use domain_entities::{Field, Labels, Months, NameLexicons, Ordinals, OrgLexicons, Role};
+use domain_entities::{Field, Labels, Months, NameLexicons, Ordinals, OrgLexicons, Role, Template};
 use domain_ruleset::{Lexicon, LexiconIssue};
 use sha2::{Digest, Sha256};
+
+use crate::ruleset_files::{
+    FileError, PageLabels, Settings, parse_labels, parse_settings, parse_templates,
+};
 
 /// Most lexicon files and largest file read (my limits).
 pub const MAX_FILES: usize = 200;
@@ -38,12 +42,21 @@ pub enum RulesetError {
     },
     #[error("lexicon `{0}` is missing")]
     Missing(String),
+    #[error("file `{name}`: {error}")]
+    File { name: String, error: FileError },
+    #[error("template id `{0}` is used in two files")]
+    DuplicateTemplate(String),
 }
 
 /// The lexicons of one ruleset and the hash of the directory they came from.
 #[derive(Debug, Clone)]
 pub struct Ruleset {
     pub hash: String,
+    pub settings: Settings,
+    /// The page headings by language (`bn`, `en`).
+    pub labels: BTreeMap<String, PageLabels>,
+    /// The positional templates of every `templates/*.json`, in file order.
+    pub templates: Vec<Template>,
     lexicons: BTreeMap<String, Lexicon>,
 }
 
@@ -88,25 +101,117 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// Reads `<dir>/lexicons/*.txt`. The hash covers every file name and content in name order.
+/// A file read for the hash: its path under the ruleset and its bytes.
+struct Source {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+fn read_text(dir: &Path, name: &str) -> Result<Source, RulesetError> {
+    let path = dir.join(name);
+    let size = fs::metadata(&path)
+        .map_err(|_| RulesetError::Missing(name.to_owned()))?
+        .len();
+    if size > MAX_FILE_BYTES {
+        return Err(RulesetError::TooLarge(name.to_owned()));
+    }
+    let bytes = fs::read(&path).map_err(|_| io(&path))?;
+    Ok(Source {
+        name: name.to_owned(),
+        bytes,
+    })
+}
+
+fn text_of(source: &Source) -> Result<&str, RulesetError> {
+    std::str::from_utf8(&source.bytes).map_err(|_| RulesetError::NotUtf8(source.name.clone()))
+}
+
+fn in_file<T>(source: &Source, read: Result<T, FileError>) -> Result<T, RulesetError> {
+    read.map_err(|error| RulesetError::File {
+        name: source.name.clone(),
+        error,
+    })
+}
+
+fn json_files(dir: &Path) -> Result<Vec<String>, RulesetError> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Ok(Vec::new());
+    };
+    let mut names = Vec::new();
+    for entry in read {
+        let path = entry.map_err(|_| io(dir))?.path();
+        let file = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+        let is_json = path.extension().is_some_and(|e| e == "json");
+        names.extend(file.filter(|_| is_json));
+    }
+    if names.len() > MAX_FILES {
+        return Err(RulesetError::TooMany);
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn feed(hasher: &mut Sha256, name: &str, bytes: &[u8]) {
+    hasher.update(name.as_bytes());
+    hasher.update([0]);
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
+/// Reads `ruleset.json`, `labels_bn.json`, `labels_en.json`, `templates/*.json` and
+/// `lexicons/*.txt` of `dir`. The hash covers every file's path and content in path order.
 ///
 /// # Errors
-/// [`RulesetError`] for an unreadable, oversized, non-UTF-8 or malformed lexicon.
+/// [`RulesetError`] for a missing, unreadable, oversized, non-UTF-8 or malformed file.
 pub fn load(dir: &Path) -> Result<Ruleset, RulesetError> {
     let mut hasher = Sha256::new();
+    let settings_source = read_text(dir, "ruleset.json")?;
+    let settings = in_file(&settings_source, parse_settings(text_of(&settings_source)?))?;
+    feed(&mut hasher, &settings_source.name, &settings_source.bytes);
+    let mut labels = BTreeMap::new();
+    for language in ["bn", "en"] {
+        let source = read_text(dir, &format!("labels_{language}.json"))?;
+        labels.insert(
+            language.to_owned(),
+            in_file(&source, parse_labels(text_of(&source)?))?,
+        );
+        feed(&mut hasher, &source.name, &source.bytes);
+    }
+    let templates = load_templates(dir, &mut hasher)?;
     let mut lexicons = BTreeMap::new();
     for (name, path) in files_in(&dir.join("lexicons"))? {
         let (bytes, lexicon) = read_one(&name, &path)?;
-        hasher.update(name.as_bytes());
-        hasher.update([0]);
-        hasher.update((bytes.len() as u64).to_le_bytes());
-        hasher.update(&bytes);
+        feed(&mut hasher, &format!("lexicons/{name}"), &bytes);
         lexicons.insert(name, lexicon);
     }
     Ok(Ruleset {
         hash: hex(&hasher.finalize()),
+        settings,
+        labels,
+        templates,
         lexicons,
     })
+}
+
+fn load_templates(dir: &Path, hasher: &mut Sha256) -> Result<Vec<Template>, RulesetError> {
+    let mut templates: Vec<Template> = Vec::new();
+    for name in json_files(&dir.join("templates"))? {
+        let source = read_text(dir, &format!("templates/{name}"))?;
+        let read = in_file(&source, parse_templates(text_of(&source)?))?;
+        feed(hasher, &source.name, &source.bytes);
+        add_templates(&mut templates, read)?;
+    }
+    Ok(templates)
+}
+
+/// Appends `read`; an id already held by an earlier file is an error.
+fn add_templates(held: &mut Vec<Template>, read: Vec<Template>) -> Result<(), RulesetError> {
+    let twice = read.iter().find(|t| held.iter().any(|h| h.id == t.id));
+    if let Some(twice) = twice {
+        return Err(RulesetError::DuplicateTemplate(twice.id.clone()));
+    }
+    held.extend(read);
+    Ok(())
 }
 
 fn numbered_entry<T: std::str::FromStr>(

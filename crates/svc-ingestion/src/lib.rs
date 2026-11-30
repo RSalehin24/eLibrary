@@ -30,6 +30,7 @@ pub mod requests;
 pub mod retry;
 mod review_reads;
 pub mod ruleset;
+pub mod ruleset_files;
 pub mod runner;
 pub mod scrape;
 pub mod scrape_adapter;
