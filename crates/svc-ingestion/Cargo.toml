@@ -39,5 +39,6 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
+domain-builders = { path = "../domain-builders" }
 platform-testkit = { path = "../platform-testkit" }
 tower = { version = "0.5.3", features = ["util"] }

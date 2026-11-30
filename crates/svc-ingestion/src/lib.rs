@@ -13,6 +13,7 @@ pub mod curate;
 pub mod curate_config;
 pub mod curated;
 pub mod curated_store;
+pub mod epubcheck;
 pub mod identity_link;
 mod job_actions;
 mod job_reads;

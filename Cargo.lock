@@ -2277,6 +2277,7 @@ dependencies = [
  "axum",
  "contracts-http",
  "contracts-ids",
+ "domain-builders",
  "domain-classify",
  "domain-compose",
  "domain-document",
