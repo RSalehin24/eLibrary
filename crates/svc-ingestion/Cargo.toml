@@ -16,6 +16,7 @@ domain-classify = { path = "../domain-classify" }
 domain-compose = { path = "../domain-compose" }
 domain-document = { path = "../domain-document" }
 domain-entities = { path = "../domain-entities" }
+domain-html = { path = "../domain-html" }
 domain-parse = { path = "../domain-parse" }
 domain-ruleset = { path = "../domain-ruleset" }
 sha2 = "0.11.1"

@@ -38,6 +38,20 @@ impl BlockId {
         Self::from_digest(&hasher.finalize())
     }
 
+    /// The id written by `Display`: 32 lower-case hex digits; `None` for anything else.
+    #[must_use]
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let lower_hex = text.len() == ID_BYTES * 2
+            && text.bytes().all(|d| matches!(d, b'0'..=b'9' | b'a'..=b'f'));
+        let decoded: Option<Vec<u8>> = text
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+            .collect();
+        let bytes: [u8; ID_BYTES] = decoded.filter(|_| lower_hex)?.try_into().ok()?;
+        Some(Self(bytes))
+    }
+
     fn from_digest(digest: &[u8]) -> Self {
         let mut bytes = [0_u8; ID_BYTES];
         let head = digest.get(..ID_BYTES).unwrap_or_default();
@@ -229,6 +243,21 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_reads_back_from_its_text_and_nothing_else_does() {
+        let id = BlockId::derive("p", "d", 3);
+        assert_eq!(BlockId::from_hex(&id.to_string()), Some(id));
+        let bad = [
+            "",
+            "zz",
+            "00",
+            &"A".repeat(32),
+            &"0".repeat(31),
+            &"0".repeat(34),
+        ];
+        assert!(bad.iter().all(|text| BlockId::from_hex(text).is_none()));
+    }
 
     #[test]
     fn ids_depend_on_every_part_of_the_origin() {

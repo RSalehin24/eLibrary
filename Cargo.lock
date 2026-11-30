@@ -2282,6 +2282,7 @@ dependencies = [
  "domain-compose",
  "domain-document",
  "domain-entities",
+ "domain-html",
  "domain-parse",
  "domain-ruleset",
  "domain-structure",

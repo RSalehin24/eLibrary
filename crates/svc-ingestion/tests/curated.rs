@@ -14,6 +14,7 @@ use domain_structure::{TocEntry, TocRules, TypeBRules};
 use domain_text::DisplayText;
 use serde_json::Value;
 use svc_ingestion::curated::write;
+use svc_ingestion::curated_read::{ReadError, read};
 use uuid::Uuid;
 
 type Failure = Box<dyn std::error::Error>;
@@ -125,5 +126,103 @@ fn the_document_holds_the_tree_blocks_and_validation() -> Result<(), Failure> {
     );
     assert_eq!(at("/completeness/fetched"), Some(Value::from(1)));
     assert_eq!(at("/validation/status"), Some(Value::from("NeedsReview")));
+    Ok(())
+}
+
+/// The sections of both trees agree in id, title and blocks.
+fn assert_same_structure(doc: &svc_ingestion::curated_read::Document, done: &Composed) {
+    let ids = |nodes: &[domain_document::Node]| -> Vec<String> {
+        nodes
+            .iter()
+            .map(|n| format!("{} {} {:?}", n.id, n.title.as_str(), n.own_blocks))
+            .collect()
+    };
+    assert_eq!(ids(&doc.tree.body), ids(&done.tree.body));
+    assert_eq!(ids(&doc.tree.back), ids(&done.tree.back));
+}
+
+/// The blocks come back in reading order with the same content and origin.
+fn assert_same_blocks(doc: &svc_ingestion::curated_read::Document, done: &Composed) {
+    let order = done.tree.reading_order();
+    let wanted: Vec<_> = order.iter().filter_map(|id| done.blocks.get(id)).collect();
+    assert_eq!(doc.blocks.len(), wanted.len());
+    for (read, original) in doc.blocks.iter().zip(wanted) {
+        assert_eq!(
+            (read.id, read.kind, &read.text, &read.html, &read.origin),
+            (
+                original.id,
+                original.kind,
+                &original.text,
+                &original.html,
+                &original.origin
+            )
+        );
+    }
+}
+
+#[test]
+fn a_document_reads_back_to_the_tree_and_blocks_it_was_written_from() -> Result<(), Failure> {
+    let done = composed("প্রথম")?;
+    let facts = BookFacts::default();
+    let verdict = validate(&done, &facts, true);
+    let written = write(&done, (&facts, &verdict), "rulesethash")?;
+    let doc = read(&written.bytes)?;
+    assert_eq!(doc.ruleset_hash, "rulesethash");
+    assert_eq!(doc.tree.toc, done.tree.toc);
+    assert_eq!(doc.tree.front, done.tree.front);
+    assert_same_structure(&doc, &done);
+    assert_same_blocks(&doc, &done);
+    Ok(())
+}
+
+/// The document with one top-level field replaced.
+fn tampered(field: &str, value: Value) -> Result<Vec<u8>, Failure> {
+    let mut doc: Value = serde_json::from_slice(&document("প্রথম")?.bytes)?;
+    doc.as_object_mut()
+        .ok_or("object")?
+        .insert(field.to_owned(), value);
+    Ok(serde_json::to_vec(&doc)?)
+}
+
+#[test]
+fn a_document_that_is_not_ours_is_refused_and_named() -> Result<(), Failure> {
+    assert_eq!(read(b"nope").err(), Some(ReadError::NotJson));
+    assert_eq!(
+        read(&tampered("version", Value::from(2))?).err(),
+        Some(ReadError::Version)
+    );
+    assert_eq!(
+        read(&tampered("toc", Value::from("Never"))?).err(),
+        Some(ReadError::Unknown {
+            kind: "contents policy",
+            value: "Never".to_owned()
+        })
+    );
+    assert_eq!(
+        read(&tampered("ruleset_hash", Value::from(7))?).err(),
+        Some(ReadError::Field("ruleset_hash"))
+    );
+    assert!(matches!(
+        read(&tampered("blocks", Value::Array(Vec::new()))?).err(),
+        Some(ReadError::MissingBlock(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn markup_in_a_stored_block_is_sanitized_again_on_reading() -> Result<(), Failure> {
+    let mut doc: Value = serde_json::from_slice(&document("প্রথম")?.bytes)?;
+    let first = doc.pointer_mut("/blocks/0/html").ok_or("html")?;
+    *first = Value::from("<b>ভালো</b><script>alert(1)</script><img src=x onerror=y>");
+    let read = read(&serde_json::to_vec(&doc)?)?;
+    let html = read
+        .blocks
+        .first()
+        .map_or_else(String::new, |b| b.html.as_str().to_owned());
+    assert!(html.contains("<b>ভালো</b>"), "{html}");
+    assert!(
+        !html.contains("script") && !html.contains("onerror"),
+        "{html}"
+    );
     Ok(())
 }

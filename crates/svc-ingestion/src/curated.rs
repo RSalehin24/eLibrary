@@ -89,6 +89,7 @@ fn block(block: &Block) -> Value {
         "text": block.text.as_str(),
         "html": block.html.as_str(),
         "page": block.origin.page.url_key,
+        "page_sha256": block.origin.page.sha256,
         "dom_path": block.origin.dom_path,
         "ordinal": block.origin.ordinal,
     })
@@ -176,6 +177,15 @@ fn validation(validation: &Validation) -> Value {
     json!({ "status": format!("{:?}", validation.status), "findings": findings })
 }
 
+fn completeness(c: &domain_compose::Completeness) -> Value {
+    json!({
+        "expected": c.expected,
+        "fetched": c.fetched,
+        "empty_at_source": c.empty_at_source,
+        "missing": c.missing,
+    })
+}
+
 /// Writes the curated document of a composed book.
 ///
 /// # Errors
@@ -199,17 +209,13 @@ pub fn write(
     let document = json!({
         "version": VERSION,
         "ruleset_hash": ruleset_hash,
+        "toc": format!("{:?}", composed.tree.toc),
         "front": front(composed),
         "body": body?,
         "back": back?,
         "blocks": blocks,
         "facts": facts(facts_of),
-        "completeness": {
-            "expected": c.expected,
-            "fetched": c.fetched,
-            "empty_at_source": c.empty_at_source,
-            "missing": c.missing,
-        },
+        "completeness": completeness(c),
         "validation": validation(verdict),
     });
     let bytes = serde_json::to_vec(&document).map_err(|_| CuratedError::Serialize)?;
