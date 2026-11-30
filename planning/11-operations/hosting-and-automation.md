@@ -1,6 +1,6 @@
 # Hosting and automation (first host)
 
-Status: DRAFT (D-140, 2026-12-01)
+Status: DRAFT, DEFERRED (D-140, 2026-12-01; D-145: nothing here is built or requested until the whole stack works locally end to end)
 
 The owner chose one small virtual machine running the Compose stack, with our own Postgres container. A Google Cloud trial ($300 credit, about 90 days) is a possible host, not a dependency: nothing here may be specific to one provider. It sits on top of [environments and CI](environments-and-ci.md), [deployment topology](../04-architecture/deployment-topology.md) and [backup and restore](backup-restore.md), which stay as written; this page says what is still missing to run them on a real machine.
 
