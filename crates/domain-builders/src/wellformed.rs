@@ -56,17 +56,73 @@ pub struct WellFormedError {
     pub column: usize,
 }
 
+/// One piece of a document, in order: what the audit reads (names and attribute values with
+/// their references resolved, text with its references resolved; comments, instructions and the
+/// declaration are not items).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    Start {
+        name: String,
+        attributes: Vec<(String, String)>,
+    },
+    End,
+    Text(String),
+}
+
 /// Checks that `text` is a well-formed XML 1.0 document.
 ///
 /// # Errors
 /// The first [`Reason`] found, with its line and column.
 pub fn check(text: &str) -> Result<(), WellFormedError> {
+    parse(text).map(drop)
+}
+
+/// The items of a well-formed document.
+///
+/// # Errors
+/// The first [`Reason`] found, with its line and column.
+pub fn parse(text: &str) -> Result<Vec<Item>, WellFormedError> {
     let mut parser = Parser {
         text,
         pos: 0,
         open: Vec::new(),
+        items: Vec::new(),
     };
-    document(&mut parser).map_err(|(reason, at)| place(text, at, reason))
+    document(&mut parser).map_err(|(reason, at)| place(text, at, reason))?;
+    Ok(parser.items)
+}
+
+/// Resolves the references of a text that was already checked: the five names and numbers.
+fn decode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, tail) = after.split_once(';').unwrap_or((after, ""));
+        out.extend(reference_char(name));
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn reference_char(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix('x') {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse(),
+            };
+            char::from_u32(code.ok()?)
+        }
+    }
 }
 
 type Fail = (Reason, usize);
@@ -109,6 +165,7 @@ struct Parser<'a> {
     pos: usize,
     /// The names of the open elements, innermost last.
     open: Vec<&'a str>,
+    items: Vec<Item>,
 }
 
 fn rest<'a>(p: &Parser<'a>) -> &'a str {
@@ -280,7 +337,9 @@ fn content_item(p: &mut Parser<'_>) -> Step {
         comment(p)
     } else if starts(p, "<![CDATA[") {
         p.pos += "<![CDATA[".len();
-        until(p, "]]>").map(drop)
+        let body = until(p, "]]>")?;
+        p.items.push(Item::Text(body.to_owned()));
+        Ok(())
     } else if starts(p, "<?") {
         instruction(p)
     } else if starts(p, "<") {
@@ -296,18 +355,35 @@ fn start_tag(p: &mut Parser<'_>) -> Step {
     expect(p, "<")?;
     let name = read_name(p)?;
     let mut seen = BTreeSet::new();
-    while !tag_part(p, name, &mut seen)? {}
+    let mut attributes = Vec::new();
+    let mut ended = None;
+    while ended.is_none() {
+        ended = tag_part(p, &mut seen, &mut attributes)?;
+    }
+    p.items.push(Item::Start {
+        name: name.to_owned(),
+        attributes,
+    });
+    if ended == Some(true) {
+        return push(p, name);
+    }
+    p.items.push(Item::End);
     Ok(())
 }
 
-/// The next part of a start tag: its end (`true`) or one attribute (`false`).
-fn tag_part<'a>(p: &mut Parser<'a>, name: &'a str, seen: &mut BTreeSet<&'a str>) -> Step<bool> {
+/// The next part of a start tag: one attribute (recorded; `None`) or the end of the tag
+/// (`Some(true)` when the element stays open, `Some(false)` for `/>`).
+fn tag_part<'a>(
+    p: &mut Parser<'a>,
+    seen: &mut BTreeSet<&'a str>,
+    attributes: &mut Vec<(String, String)>,
+) -> Step<Option<bool>> {
     let spaced = skip_space(p);
     if eat(p, "/>") {
-        return Ok(true);
+        return Ok(Some(false));
     }
     if eat(p, ">") {
-        return push(p, name).map(|()| true);
+        return Ok(Some(true));
     }
     if !spaced {
         return fail(p, unexpected(p));
@@ -316,7 +392,9 @@ fn tag_part<'a>(p: &mut Parser<'a>, name: &'a str, seen: &mut BTreeSet<&'a str>)
     if !seen.insert(attribute) {
         return fail(p, Reason::DuplicateAttribute);
     }
-    attribute_value(p).map(|()| false)
+    let value = attribute_value(p)?;
+    attributes.push((attribute.to_owned(), decode(value)));
+    Ok(None)
 }
 
 /// What stands in the way: the end of the text, or a character that does not belong.
@@ -342,13 +420,14 @@ fn end_tag(p: &mut Parser<'_>) -> Step {
     skip_space(p);
     expect(p, ">")?;
     if p.open.pop() == Some(name) {
+        p.items.push(Item::End);
         Ok(())
     } else {
         fail(p, Reason::MismatchedTag)
     }
 }
 
-fn attribute_value(p: &mut Parser<'_>) -> Step {
+fn attribute_value<'a>(p: &mut Parser<'a>) -> Step<&'a str> {
     skip_space(p);
     expect(p, "=")?;
     skip_space(p);
@@ -356,9 +435,11 @@ fn attribute_value(p: &mut Parser<'_>) -> Step {
         return fail(p, Reason::BadAttributeValue);
     };
     p.pos += 1;
+    let start = p.pos;
     while !value_part(p, quote)? {}
+    let raw = &p.text[start..p.pos];
     p.pos += 1;
-    Ok(())
+    Ok(raw)
 }
 
 /// One character or reference of an attribute value; whether the closing quote is next.
@@ -377,9 +458,12 @@ fn value_part(p: &mut Parser<'_>, quote: char) -> Step<bool> {
 
 /// Text up to the next `<`, with its references checked and `]]>` refused.
 fn char_data(p: &mut Parser<'_>) -> Step {
+    let start = p.pos;
     while let Some(c) = peek(p).filter(|&c| c != '<') {
         data_char(p, c)?;
     }
+    let raw = &p.text[start..p.pos];
+    p.items.push(Item::Text(decode(raw)));
     Ok(())
 }
 

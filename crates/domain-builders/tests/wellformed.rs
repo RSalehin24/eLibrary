@@ -2,7 +2,9 @@
 //! documents XML 1.0 accepts, one document per kind of refusal with its position, and a
 //! property that no text makes it panic.
 
-use domain_builders::{MAX_DEPTH, WellFormedReason as Reason, check_well_formed as check};
+use domain_builders::{
+    MAX_DEPTH, WellFormedReason as Reason, XmlItem, check_well_formed as check, parse_xml,
+};
 use proptest::prelude::*;
 
 fn refused(text: &str) -> Option<(Reason, usize, usize)> {
@@ -126,4 +128,35 @@ proptest! {
         prop_assume!(cut < whole.len());
         prop_assert!(check(&whole[..cut]).is_err());
     }
+}
+
+fn start(name: &str, attributes: &[(&str, &str)]) -> XmlItem {
+    XmlItem::Start {
+        name: name.to_owned(),
+        attributes: attributes
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .collect(),
+    }
+}
+
+#[test]
+fn items_carry_names_attributes_and_text_with_references_resolved() {
+    let text = "<?xml version=\"1.0\"?><a href='x?a=1&amp;b=2' n=\"&#x41;\">one &lt; two<b/><![CDATA[<c>]]></a>";
+    assert_eq!(
+        parse_xml(text),
+        Ok(vec![
+            start("a", &[("href", "x?a=1&b=2"), ("n", "A")]),
+            XmlItem::Text("one < two".to_owned()),
+            start("b", &[]),
+            XmlItem::End,
+            XmlItem::Text("<c>".to_owned()),
+            XmlItem::End,
+        ])
+    );
+}
+
+#[test]
+fn items_are_not_made_for_a_document_that_is_refused() {
+    assert!(parse_xml("<a><b></a>").is_err());
 }

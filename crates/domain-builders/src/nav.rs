@@ -33,7 +33,7 @@ pub fn page_file(page: SectionId) -> String {
 
 /// The depth each entry is written at: never less than 1 and never more than one below the
 /// entry before it, so the nesting is always well formed.
-fn clamped(items: &[NavItem]) -> Vec<usize> {
+pub(crate) fn clamped(items: &[NavItem]) -> Vec<usize> {
     let mut previous = 0_usize;
     items
         .iter()
