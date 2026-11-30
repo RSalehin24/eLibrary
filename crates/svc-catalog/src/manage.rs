@@ -64,6 +64,14 @@ fn book_routes() -> axum::Router<Arc<SignedIn>> {
             post(archive_route),
         )
         .route(
+            "/api/catalog/manage/books/{id}/restore",
+            post(crate::restore::restore_route),
+        )
+        .route(
+            "/api/catalog/manage/books/{id}/undelete",
+            post(crate::restore::undelete_route),
+        )
+        .route(
             "/api/catalog/manage/books/{id}/metadata",
             axum::routing::patch(crate::metadata::patch_route),
         )
@@ -286,12 +294,12 @@ async fn lock(tx: &mut sqlx::PgConnection, book: Uuid) -> Result<Locked, Failure
 
 /// What a change tells the outside: the event type, the audit action, the book, its version
 /// and why.
-struct Change {
-    kind: &'static str,
-    action: &'static str,
-    book: Uuid,
-    version: Option<Uuid>,
-    reason: &'static str,
+pub(crate) struct Change {
+    pub(crate) kind: &'static str,
+    pub(crate) action: &'static str,
+    pub(crate) book: Uuid,
+    pub(crate) version: Option<Uuid>,
+    pub(crate) reason: &'static str,
 }
 
 async fn record(
@@ -299,23 +307,44 @@ async fn record(
     change: &Change,
     (actor, now): (&str, Instant),
 ) -> Result<(), sqlx::Error> {
-    let at = now.to_offset_date_time();
     hold_order(tx).await?;
+    let payload = json!({
+        "book_id": change.book, "version_id": change.version, "reason": change.reason,
+    });
+    insert_event(tx, (change.kind, change.book, &payload), now).await?;
+    insert_audit(tx, change, (actor, now)).await
+}
+
+/// One outbox row; the caller holds the order lock (`hold_order`).
+pub(crate) async fn insert_event(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    (kind, book, payload): (&str, Uuid, &serde_json::Value),
+    now: Instant,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "insert into events (id, type, v, subject_id, request_id, payload, at)
          values ($1, $2, 1, $3, null, $4, $5)",
     )
     .bind(Uuid::now_v7())
-    .bind(change.kind)
-    .bind(change.book)
-    .bind(json!({ "book_id": change.book, "version_id": change.version, "reason": change.reason }))
-    .bind(at)
+    .bind(kind)
+    .bind(book)
+    .bind(payload)
+    .bind(now.to_offset_date_time())
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(drop)
+}
+
+/// The audit row of a change.
+pub(crate) async fn insert_audit(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &Change,
+    (actor, now): (&str, Instant),
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "insert into audit_log (at, actor, action, target, details) values ($1, $2, $3, $4, $5)",
     )
-    .bind(at)
+    .bind(now.to_offset_date_time())
     .bind(actor)
     .bind(change.action)
     .bind(change.book.to_string())

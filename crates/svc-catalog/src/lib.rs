@@ -33,6 +33,7 @@ mod preview_route;
 mod publish;
 mod range;
 mod reply;
+mod restore;
 pub mod search_index;
 mod search_query;
 mod shelf;
