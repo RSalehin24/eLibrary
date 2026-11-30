@@ -290,7 +290,7 @@ pub(crate) fn refusal(why: TicketDenial) -> (Outcome, &'static str, ReaderCode) 
 
 /// The package path and hash of the Ready copy of `(book, version)`; anything else is
 /// `copy_unavailable`.
-async fn ready_package(
+pub(crate) async fn ready_package(
     pool: &PgPool,
     (book, version): (Uuid, Uuid),
 ) -> Result<(String, String), Failure> {
@@ -306,7 +306,10 @@ async fn ready_package(
 }
 
 /// The package bytes, or `None` when the file is missing or no longer hashes to its record.
-async fn read_package(signed: &SignedIn, (path, hash): (String, String)) -> Option<Vec<u8>> {
+pub(crate) async fn read_package(
+    signed: &SignedIn,
+    (path, hash): (String, String),
+) -> Option<Vec<u8>> {
     let packages = signed.packages.clone();
     let read = tokio::task::spawn_blocking(move || packages.read(&path)).await;
     let bytes = read.ok()?.map_err(|error| log_read(&error)).ok()??;

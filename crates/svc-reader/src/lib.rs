@@ -35,6 +35,7 @@ pub mod resources;
 pub mod resync;
 pub mod retry;
 pub mod runner;
+pub mod search;
 pub mod section_id;
 pub mod sections;
 pub mod signed_in;

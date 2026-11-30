@@ -35,9 +35,35 @@ struct Setup {
 
 /// A Ready copy, an allowing identity, and a ticket the user opened.
 async fn setup() -> Result<Setup, Failure> {
+    setup_with(None).await
+}
+
+/// The path and hash recorded for the copy: the stored file of `package`, or a placeholder.
+fn stored_package(
+    packages: &svc_reader::package_store::PackageStore,
+    package: Option<&[u8]>,
+) -> Result<(String, String), Failure> {
+    let Some(bytes) = package else {
+        return Ok(("p/x.json".to_owned(), "ab".to_owned()));
+    };
+    let ids = (uuid::Uuid::parse_str(BOOK)?, uuid::Uuid::parse_str(V1)?);
+    Ok((
+        packages.write(ids, bytes)?,
+        svc_reader::hash::sha256_hex(bytes),
+    ))
+}
+
+/// As [`setup`], with a package file stored for the copy when `package` is given.
+async fn setup_with(package: Option<&[u8]>) -> Result<Setup, Failure> {
     let pool = TestDatabase::create(&MIGRATIONS).await?.pool;
     let (packages, dir) = package_dir()?;
-    copy(&pool, (BOOK, V1, "ready"), (0, Some(("p/x.json", "ab")))).await?;
+    let stored = stored_package(&packages, package)?;
+    copy(
+        &pool,
+        (BOOK, V1, "ready"),
+        (0, Some((&stored.0, &stored.1))),
+    )
+    .await?;
     let (base, stub) = stub_identity((StatusCode::OK, json!({"decision": "allow"}))).await?;
     let minted =
         json!({"ticket": "secret-ticket", "ticket_id": TICKET, "expires_at": 1_800_000_900_i64});
@@ -460,5 +486,75 @@ async fn annotations_export_as_markdown_and_json() -> Result<(), Failure> {
     )
     .await?;
     assert_eq!(bad.code().as_deref(), Some("validation_failed"));
+    finish(world)
+}
+
+const SEARCH_BASE: &str = "/api/reader/tickets/00000000-0000-7000-8000-0000000000d1/search";
+
+fn reading_package() -> Vec<u8> {
+    let html = "<p>আমি বাংলায় গান গাই</p><p>আমি তোমায় ভালোবাসি</p>";
+    json!({"chapters": [{"id": SECTION, "title": "এক", "html": html}]})
+        .to_string()
+        .into_bytes()
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn search_finds_every_occurrence_with_its_offset() -> Result<(), Failure> {
+    let world = setup_with(Some(&reading_package())).await?;
+    let path = format!("{SEARCH_BASE}?q=%E0%A6%86%E0%A6%AE%E0%A6%BF");
+    let found = call(&world, ("GET", &path), "").await?;
+    assert_eq!(found.status, StatusCode::OK);
+    let items = found.json();
+    assert_eq!(
+        items
+            .pointer("/items")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(items.pointer("/items/0/offset"), Some(&json!(0)));
+    assert_eq!(items.pointer("/items/0/section_id"), Some(&json!(SECTION)));
+    let none = call(&world, ("GET", &format!("{SEARCH_BASE}?q=zzz")), "").await?;
+    assert_eq!(
+        none.json()
+            .pointer("/items")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(0)
+    );
+    finish(world)
+}
+
+/// A search that must be `validation_failed`.
+async fn assert_bad_search(world: &Setup, query: &str) -> Result<(), Failure> {
+    let answered = call(world, ("GET", &format!("{SEARCH_BASE}{query}")), "").await?;
+    assert_eq!(
+        answered.code().as_deref(),
+        Some("validation_failed"),
+        "{query}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway Postgres (gate Q4)"]
+async fn search_refuses_bad_queries_and_foreign_tickets_and_a_missing_package()
+-> Result<(), Failure> {
+    let world = setup_with(Some(&reading_package())).await?;
+    assert_bad_search(&world, "").await?;
+    assert_bad_search(&world, "?q=").await?;
+    assert_bad_search(&world, "?q=%zz").await?;
+    assert_bad_search(&world, "?q=a&x=1").await?;
+    assert_bad_search(&world, "?x=1").await?;
+    let other = "/api/reader/tickets/00000000-0000-7000-8000-0000000000d2/search?q=a";
+    assert_eq!(
+        call(&world, ("GET", other), "").await?.code().as_deref(),
+        Some("ticket_invalid")
+    );
+    let unready = setup().await?;
+    let missing = call(&unready, ("GET", &format!("{SEARCH_BASE}?q=a")), "").await?;
+    assert_eq!(missing.code().as_deref(), Some("copy_unavailable"));
+    finish(unready)?;
     finish(world)
 }

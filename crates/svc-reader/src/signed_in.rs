@@ -27,7 +27,7 @@ use crate::reading::{book_route, open_route};
 use crate::reply::{Failure, private_json};
 use crate::ticketed::{
     bookmarks_route, create_bookmark_route, create_highlight_route, highlights_route,
-    progress_route as book_progress_route, put_progress_route,
+    progress_route as book_progress_route, put_progress_route, search_route,
 };
 
 const GATEWAY: &str = "gateway";
@@ -59,6 +59,7 @@ fn book_routes() -> Router<Arc<SignedIn>> {
         .route("/api/reader/books/{slug}/copy", get(copy_route))
         .route("/api/reader/books/{slug}/open", post(open_route))
         .route("/api/reader/tickets/{ticket_id}/book", get(book_route))
+        .route("/api/reader/tickets/{ticket_id}/search", get(search_route))
         .route("/internal/copies", get(copies_route))
         .route(
             "/api/reader/books/{slug}/progress",

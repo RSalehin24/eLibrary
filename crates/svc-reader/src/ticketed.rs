@@ -15,8 +15,9 @@ use uuid::Uuid;
 use crate::highlights::{self, NewHighlight, Placement};
 use crate::identity_link::{TicketCheck, Verified};
 use crate::personal::{self, Anchor, BookmarkError, NewBookmark, NewProgress, scoped};
-use crate::reading::{refusal, ticket_header, ticket_target};
+use crate::reading::{read_package, ready_package, refusal, ticket_header, ticket_target};
 use crate::reply::{Failure, ReaderCode, private_json};
+use crate::search;
 use crate::signed_in::{SignedIn, viewer};
 
 /// A ticket that passed: who, which book and which version it was issued for.
@@ -233,4 +234,72 @@ pub(crate) async fn create_highlight_route(
     transaction.commit().await?;
     let stored = made.ok_or(Failure::LimitExceeded)?;
     Ok(private_json(StatusCode::CREATED, &stored))
+}
+
+/// The gate of the routes that name the ticket in the path: the header's id must be the path's.
+async fn ticket_gate(
+    signed: &SignedIn,
+    headers: &HeaderMap,
+    ticket_id: Uuid,
+) -> Result<Gate, Failure> {
+    let user = viewer(headers, signed)?;
+    let (header_id, secret) = ticket_header(headers)?;
+    if header_id != ticket_id {
+        return Err(Failure::Reader(ReaderCode::TicketInvalid));
+    }
+    let (book, version) = ticket_target(&signed.pool, (ticket_id, user)).await?;
+    let check = TicketCheck {
+        id: ticket_id,
+        secret,
+        book,
+        version,
+        redeem: false,
+    };
+    verify(signed, check, user).await?;
+    Ok(Gate {
+        user,
+        book,
+        version,
+    })
+}
+
+/// The decoded `q` of a search query string; any other parameter, a missing, empty or too long
+/// `q`, or a bad escape is `validation_failed`.
+fn search_query(raw: Option<&str>) -> Result<String, Failure> {
+    let invalid = || Failure::Invalid("q");
+    let pairs: Vec<&str> = raw.unwrap_or_default().split('&').collect();
+    let [pair] = pairs.as_slice() else {
+        return Err(invalid());
+    };
+    let value = pair.strip_prefix("q=").ok_or_else(invalid)?;
+    let decoded = search::percent_decode(value).ok_or_else(invalid)?;
+    search::clean_query(&decoded).ok_or_else(invalid)
+}
+
+#[derive(Serialize)]
+struct Found {
+    items: Vec<search::Hit>,
+}
+
+/// `GET /api/reader/tickets/{ticket_id}/search?q=`: where the query occurs in the opened version,
+/// as `{items: [{section_id, snippet, offset}]}` (offsets are UTF-16 units of the section's text
+/// layer), at most 50, in reading order. Needs a Ready copy, else `503 copy_unavailable`.
+pub(crate) async fn search_route(
+    State(signed): State<Arc<SignedIn>>,
+    Path(ticket_id): Path<Uuid>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = search_query(request.uri().query())?;
+    let gate = ticket_gate(&signed, request.headers(), ticket_id).await?;
+    let stored = ready_package(&signed.pool, (gate.book, gate.version)).await?;
+    let unavailable = || Failure::Reader(ReaderCode::CopyUnavailable);
+    let bytes = read_package(&signed, stored)
+        .await
+        .ok_or_else(unavailable)?;
+    let items =
+        tokio::task::spawn_blocking(move || search::search(&bytes, &query, search::MAX_HITS))
+            .await
+            .map_err(|_| Failure::Internal)?
+            .map_err(|_| Failure::Internal)?;
+    Ok(private_json(StatusCode::OK, &Found { items }))
 }
